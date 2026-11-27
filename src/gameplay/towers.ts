@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import type {
   ColorTuple,
+  DamageType,
   FlameInstance,
   Footman,
   Monster,
   Pad,
   Rng,
+  TowerBranch,
   TowerDef,
   TowerEmitter,
   TowerEntity,
@@ -19,19 +21,29 @@ import { sfx } from '@/audio/sfx';
 import { COL, L_METAL, L_MASON, L_PLAIN, L_ROCK, L_SLATE, L_THATCH, L_WOOD, Soup, gOct, getSoupRng } from '@/render/gfx';
 import { R } from '@/render/post';
 import { FX, LT, addFlame, fxBolt, fxDust, fxEmbers, fxExplosion, fxPart, fxSmoke, fxSparks, fxTimed, lightFlash, removeFlame } from '@/render/fx';
-import { MAT, pathAt } from '@/world/terrain';
+import { MAT, pathAt, pathNear } from '@/world/terrain';
 import { PROP, clothPanel } from '@/world/props';
 import { KIT, SPEC, addDebris, rigHuman } from '@/entities/rig';
+import { getUpgradeBonuses } from '@/gameplay/campaign';
+import { DATA } from '@/data';
+import type { BranchDefData } from '@/data';
 import { hitMonster, slowMonster, spawnFootman } from './monsters';
 
-export const TOWER: Record<TowerKind, TowerDef> = {
-  archer: { icon: 'archer', cost: [70, 90, 140], range: [6.2, 6.8, 7.4], dmg: [9, 11, 14], rate: [0.85, 0.78, 0.7], n: [1, 2, 3], air: true, ground: true, light: [80, 105, 140] },
-  bombard: { icon: 'bombard', cost: [120, 130, 190], range: [7.4, 8.0, 8.6], minRange: 2.3, dmg: [36, 60, 98], splash: [1.55, 1.8, 2.1], rate: [2.9, 2.7, 2.5], air: false, ground: true, light: [50, 62, 80] },
-  spire: { icon: 'spire', cost: [110, 120, 180], range: [5.5, 6.0, 6.5], dmg: [17, 25, 35], jumps: [3, 4, 6], rate: [2.3, 2.1, 1.9], slow: [0.36, 0.42, 0.48], slowT: [1.3, 1.5, 1.7], air: true, ground: true, light: [16, 20, 26] },
-  guard: { icon: 'guard', cost: [80, 90, 150], range: [3.4, 3.7, 4.0], n: [2, 3, 3], hp: [62, 90, 135], dmg: [7, 10, 15], rate: [7, 6, 5], air: false, ground: true, light: [55, 70, 90] },
-};
+export type BranchDef = BranchDefData;
 
-export const TOWER_KINDS: TowerKind[] = ['archer', 'bombard', 'spire', 'guard'];
+export const TOWER_BRANCHES: Record<TowerKind, [TowerBranch, TowerBranch]> = DATA.towers.branchesByKind;
+
+export const BRANCH_DEF: Record<TowerBranch, BranchDefData> = DATA.towers.branches;
+
+export const TOWER: Record<TowerKind, TowerDef> = DATA.towers.base;
+
+export function towerCost(kind: TowerKind, lvl: number): number {
+  const base = TOWER[kind].cost[Math.min(2, Math.max(0, lvl))];
+  if (kind === 'bombard') return Math.round(base * getUpgradeBonuses(G.upgrades).artilleryCostMul);
+  return base;
+}
+
+export const TOWER_KINDS: TowerKind[] = DATA.towers.kinds;
 
 interface BlueprintPiece {
   id: string;
@@ -520,6 +532,11 @@ export class Tower implements TowerEntity {
   hover = 0;
   appear = 0;
   stun?: number;
+  rallyX = 0;
+  rallyZ = 0;
+  rallyS = 0;
+  branch: TowerBranch | null = null;
+  crest: THREE.Mesh | null = null;
 
   constructor(pad: Pad, kind: TowerKind, idx: number) {
     this.pad = pad;
@@ -532,6 +549,10 @@ export class Tower implements TowerEntity {
     this.yaw = pad.face;
     this.cs = Math.cos(this.yaw);
     this.sn = Math.sin(this.yaw);
+    this.rallyS = pad.s;
+    const rp = pathAt(G.B, pad.s, _ap);
+    this.rallyX = rp.x;
+    this.rallyZ = rp.z;
     this.spent = this.def.cost[0];
     this.cool = rr(0.2, 0.8);
     this.group = new THREE.Group();
@@ -563,7 +584,8 @@ export class Tower implements TowerEntity {
   }
 
   get range(): number {
-    return this.def.range[this.lvl];
+    const base = this.branch ? BRANCH_DEF[this.branch].range : this.def.range[Math.min(2, this.lvl)];
+    return base + (this.kind === 'archer' ? getUpgradeBonuses(G.upgrades).archerRangeBonus : 0);
   }
 
   w(l: Vec3Tuple, out: { x?: number; y?: number; z?: number }): { x: number; y: number; z: number } {
@@ -771,6 +793,37 @@ export class Tower implements TowerEntity {
     return true;
   }
 
+  specialize(branch: TowerBranch): boolean {
+    if (this.lvl !== 2 || this.branch || this.state !== 'active') return false;
+    const bdef = BRANCH_DEF[branch];
+    if (!bdef || bdef.base !== this.kind) return false;
+    this.lvl = 3;
+    this.branch = branch;
+    this.spent += bdef.cost;
+    for (const m of this.men) m.lvlUp = true;
+    if (this.crest) {
+      this.group.remove(this.crest);
+      this.crest.geometry.dispose();
+    }
+    const geo = new THREE.OctahedronGeometry(0.32, 0);
+    const mat = new THREE.MeshStandardMaterial({
+      color: bdef.tint,
+      emissive: bdef.tint,
+      emissiveIntensity: 0.75,
+      roughness: 0.25,
+      metalness: 0.65,
+    });
+    const crest = new THREE.Mesh(geo, mat);
+    crest.position.set(0, (this.mounts?.top || 2.8) + 0.45, 0);
+    crest.castShadow = true;
+    this.group.add(crest);
+    this.crest = crest;
+    fxEmbers(this.x, this.y + 2.2, this.z, 24, 1.0);
+    lightFlash(this.x, this.y + 2.6, this.z, bdef.tint, 280, 0.42, 12);
+    sfx('buildDone', this.x, this.z, 1, 1);
+    return true;
+  }
+
   sell(): void {
     this.alive = false;
     this.em.alive = false;
@@ -833,7 +886,12 @@ export class Tower implements TowerEntity {
     if (this.flame) this.flame.on = this.em.on;
     if (this.flame2) this.flame2.on = this.em.on;
     this.cool -= dt;
-    if (this.kind === 'archer') this.updArcher(dt, d, lvl);
+    if (this.crest) {
+      this.crest.rotation.y += dt * 1.6;
+      this.crest.position.y = (this.mounts?.top || 2.8) + 0.45 + Math.sin(G.t * 2.6 + this.idx) * 0.08;
+    }
+    if (this.branch === 'tesla') this.updTesla(dt);
+    else if (this.kind === 'archer') this.updArcher(dt, d, lvl);
     else if (this.kind === 'bombard') this.updBombard(dt, d, lvl);
     else if (this.kind === 'spire') this.updSpire(dt, d, lvl);
     else this.updGuard(dt, d, lvl);
@@ -841,7 +899,17 @@ export class Tower implements TowerEntity {
   }
 
   updArcher(dt: number, d: TowerDef, lvl: number): void {
-    const tgt = findTarget(this.x, this.z, d.range[lvl], true, true);
+    const up = getUpgradeBonuses(G.upgrades);
+    const bdef = this.branch ? BRANCH_DEF[this.branch] : null;
+    const baseTr = DATA.towers.baseTraits.archer;
+    const rng = (bdef ? bdef.range : d.range[Math.min(2, lvl)]) + up.archerRangeBonus;
+    const dmgBase = (bdef ? bdef.dmg : d.dmg[Math.min(2, lvl)]) * up.archerDmgMul;
+    const rateBase = bdef ? bdef.rate : d.rate[Math.min(2, lvl)];
+    const critChance = (bdef?.traits.critChance ?? baseTr.critChance) + up.archerCritBonus;
+    const critMul = bdef?.traits.critMul ?? baseTr.critMul;
+    const pierce = bdef?.traits.pierce ?? 0;
+    const dmgType: DamageType = bdef?.traits.dmgType ?? 'physical';
+    const tgt = findTarget(this.x, this.z, rng, true, true);
     for (const a of this.archers) {
       const p = this.w(a.l, _ap);
       const e = a.e;
@@ -857,9 +925,18 @@ export class Tower implements TowerEntity {
         e.pitch = clamp(Math.atan2(q.y - (p.y + 1), Math.hypot(q.x - p.x, q.z - p.z)) * 0.7 + 0.2, -0.5, 0.6);
         a.draw = a.cool < 0.34 ? Math.min(1, a.draw + dt * 3.6) : Math.max(0, a.draw - dt * 6);
         if (a.cool <= 0 && a.draw > 0.95) {
-          a.cool = d.rate[lvl] * rr(0.9, 1.12);
+          a.cool = rateBase * rr(0.9, 1.12);
           a.draw = 0;
-          shootArrow(p.x + Math.sin(a.yaw) * 0.3, p.y + 1.0, p.z + Math.cos(a.yaw) * 0.3, tgt, d.dmg[lvl], this);
+          const crit = rnd() < critChance;
+          shootArrow(
+            p.x + Math.sin(a.yaw) * 0.3,
+            p.y + 1.0,
+            p.z + Math.cos(a.yaw) * 0.3,
+            tgt,
+            dmgBase * (crit ? critMul : 1),
+            this,
+            { dmgType, pierce, crit }
+          );
           sfx('bow', p.x, p.z, 0.6, rnd());
         }
       } else {
@@ -875,7 +952,13 @@ export class Tower implements TowerEntity {
   }
 
   updBombard(dt: number, d: TowerDef, lvl: number): void {
-    const tgt = findTarget(this.x, this.z, d.range[lvl], false, true, d.minRange);
+    const up = getUpgradeBonuses(G.upgrades);
+    const bdef = this.branch ? BRANCH_DEF[this.branch] : null;
+    const rng = bdef ? bdef.range : d.range[Math.min(2, lvl)];
+    const dmgVal = (bdef ? bdef.dmg : d.dmg[Math.min(2, lvl)]) * up.artilleryDmgMul;
+    const splashVal = (bdef?.splash ?? d.splash![Math.min(2, lvl)]) * up.artillerySplashMul;
+    const rateVal = bdef ? bdef.rate : d.rate[Math.min(2, lvl)];
+    const tgt = findTarget(this.x, this.z, rng, false, true, d.minRange);
     this.recoil = Math.max(0, this.recoil - dt * 1.6);
     if (tgt && this.carriage && this.barrel) {
       const dist = Math.hypot(tgt.x - this.x, tgt.z - this.z);
@@ -885,12 +968,12 @@ export class Tower implements TowerEntity {
       this.gunYaw = angDamp(this.gunYaw, want, 5, dt);
       const aligned = Math.abs(angDiff(this.gunYaw, want)) < 0.12;
       if (aligned && this.cool <= 0) {
-        this.cool = d.rate[lvl] * rr(0.95, 1.08);
+        this.cool = rateVal * rr(0.95, 1.08);
         this.recoil = 1;
         this.carriage.updateMatrixWorld(true);
         const mz = _tv.set(0, 0, this.mounts.gunLen! - 0.2).applyMatrix4(this.barrel.matrixWorld);
         const gy = G.B.heightAt(q.x, q.z);
-        G.shells.push({ x0: mz.x, y0: mz.y, z0: mz.z, tx: q.x, ty: Math.max(gy, q.y - tgt.hitH) + 0.05, tz: q.z, t: 0, T, dmg: d.dmg[lvl], splash: d.splash![lvl], tower: this, x: mz.x, y: mz.y, z: mz.z, sm: 0, arc: 1.5 + dist * 0.2 });
+        G.shells.push({ x0: mz.x, y0: mz.y, z0: mz.z, tx: q.x, ty: Math.max(gy, q.y - tgt.hitH) + 0.05, tz: q.z, t: 0, T, dmg: dmgVal, splash: splashVal, tower: this, x: mz.x, y: mz.y, z: mz.z, sm: 0, arc: 1.5 + dist * 0.2 });
         const dx = Math.sin(this.gunYaw);
         const dz = Math.cos(this.gunYaw);
         lightFlash(mz.x, mz.y + 0.2, mz.z, 0xffc880, 420, 0.16, 15);
@@ -916,9 +999,19 @@ export class Tower implements TowerEntity {
   }
 
   updSpire(dt: number, d: TowerDef, lvl: number): void {
-    const tgt = findTarget(this.x, this.z, d.range[lvl], true, true);
+    const up = getUpgradeBonuses(G.upgrades);
+    const bdef = this.branch ? BRANCH_DEF[this.branch] : null;
+    const spireTr = DATA.towers.baseTraits.spire;
+    const rng = bdef ? bdef.range : d.range[Math.min(2, lvl)];
+    const rateVal = bdef ? bdef.rate : d.rate[Math.min(2, lvl)];
+    const jumpsVal = bdef?.jumps ?? d.jumps![Math.min(2, lvl)];
+    const slowVal = (bdef?.traits.slow ?? d.slow![Math.min(2, lvl)]) + up.mageSlowBonus;
+    const shredVal = bdef?.traits.minShred !== undefined ? Math.max(bdef.traits.minShred, up.mageShred) : up.mageShred;
+    const chainDecay = bdef?.traits.chainDecay ?? spireTr.chainDecay;
+    const jumpRadius = bdef?.traits.jumpRadius ?? spireTr.jumpRadius;
+    const tgt = findTarget(this.x, this.z, rng, true, true);
     const was = this.charge;
-    this.charge = tgt ? Math.min(1, this.charge + dt / d.rate[lvl]) : Math.max(0, this.charge - dt * 0.25);
+    this.charge = tgt ? Math.min(1, this.charge + dt / rateVal) : Math.max(0, this.charge - dt * 0.25);
     if (was < 0.68 && this.charge >= 0.68 && tgt) sfx('charge', this.x, this.z, 0.5);
     const c = this.charge;
     const pulse = 0.85 + 0.15 * Math.sin(G.t * (6 + c * 20));
@@ -937,7 +1030,7 @@ export class Tower implements TowerEntity {
     if (this.ringG) this.ringG.rotation.y = -this.spin * 0.25;
     const k = (0.9 + 4.5 * c * c) * pulse * this.appear;
     if (this.cmat) this.cmat.color.setRGB(0.28 * k, 0.62 * k, 1.15 * k);
-    this.em.I = (d.light[lvl] + 70 * c * c) * pulse;
+    this.em.I = (d.light[Math.min(2, lvl)] + 70 * c * c) * pulse;
     const cp = this.w(this.mounts.crystal!, _ap);
     FX.add.push(cp.x, cp.y, cp.z, 1.5 + c, 1.5 + c, 0, 0, 0.25, 0.55, 1.0, (0.1 + 0.22 * c) * pulse, 2, 0, 0, 0);
     if (c > 0.5 && rnd() < dt * 14 * c) {
@@ -948,22 +1041,28 @@ export class Tower implements TowerEntity {
       this.charge = 0;
       let from: Vec3Tuple = [cp.x, cp.y, cp.z];
       let cur: Monster | null = tgt;
-      let dmg = d.dmg[lvl];
+      let dmg = (bdef ? bdef.dmg : d.dmg[Math.min(2, lvl)]) * up.mageDmgMul;
       const hit: Monster[] = [];
-      for (let j = 0; j < d.jumps![lvl] && cur; j++) {
+      for (let j = 0; j < jumpsVal && cur; j++) {
         hit.push(cur);
         const to: Vec3Tuple = [cur.x, cur.y + cur.hitH, cur.z];
-        fxBolt(from, to, 0.26 - j * 0.015, [0.5, 0.78, 1.6], 0.1 - j * 0.008);
+        const boltCol: Vec3Tuple = this.branch === 'sorcerer' ? [1.1, 0.55, 1.7] : [0.5, 0.78, 1.6];
+        fxBolt(from, to, 0.26 - j * 0.015, boltCol, 0.1 - j * 0.008);
         fxSparks(to[0], to[1], to[2], 5, 3.5, 1.2, 2, 4, { grav: 3, size: 0.06 });
         fxTimed(2, to[0], to[1], to[2], 1.6, 1.6, 0.5, 0.9, 2, 0.7, 0.16);
         const cx = cur.x;
         const cz = cur.z;
-        slowMonster(cur, d.slow![lvl], d.slowT![lvl]);
-        hitMonster(cur, dmg, 'bolt', 0, 0, this);
-        dmg *= 0.86;
+        slowMonster(cur, slowVal, d.slowT![Math.min(2, lvl)]);
+        const arcTr = bdef?.traits;
+        if (this.branch === 'arcane' && arcTr?.teleportChance && !cur.def.boss && !cur.fly && rnd() < arcTr.teleportChance) {
+          cur.s = Math.max(G.B.cave.s + 2.0, cur.s - (arcTr.teleportBack ?? 5.5));
+          fxTimed(4, cx, cur.y + 0.15, cz, 2.2, 2.2, 0.6, 1.2, 2.5, 0.85, 0.4, { ground: true });
+        }
+        hitMonster(cur, dmg, 'bolt', 0, 0, this, { dmgType: 'magic', shred: shredVal });
+        dmg *= chainDecay;
         from = to;
         let nb: Monster | null = null;
-        let nd = 3.0 * 3.0;
+        let nd = jumpRadius * jumpRadius;
         for (const m of G.mons) {
           if (m.dead || m.hp <= 0 || !m.vis || hit.includes(m)) continue;
           const dd = dist2(cx, cz, m.x, m.z);
@@ -976,20 +1075,101 @@ export class Tower implements TowerEntity {
       }
       lightFlash(tgt.x, tgt.y + 1.2, tgt.z, 0x9fd0ff, 520, 0.22, 16);
       lightFlash(cp.x, cp.y, cp.z, 0x9fd0ff, 300, 0.18, 12);
-      sfx('zap', this.x, this.z, 1, lvl / 2);
+      sfx('zap', this.x, this.z, 1, Math.min(2, lvl) / 2);
       FX.shake = Math.min(1, FX.shake + 0.08);
     }
   }
 
+  updTesla(_dt: number): void {
+    const up = getUpgradeBonuses(G.upgrades);
+    const bdef = BRANCH_DEF.tesla;
+    const chainDecay = bdef.traits.chainDecay ?? 0.82;
+    const jumpRadius = bdef.traits.jumpRadius ?? 3.6;
+    const tgt = findTarget(this.x, this.z, bdef.range, true, true);
+    if (this.cool <= 0 && tgt) {
+      this.cool = bdef.rate * rr(0.92, 1.08);
+      const cpY = this.y + 2.7;
+      let from: Vec3Tuple = [this.x, cpY, this.z];
+      let cur: Monster | null = tgt;
+      let dmg = bdef.dmg * up.artilleryDmgMul;
+      const hit: Monster[] = [];
+      for (let j = 0; j < (bdef.jumps || 5) && cur; j++) {
+        hit.push(cur);
+        const to: Vec3Tuple = [cur.x, cur.y + cur.hitH, cur.z];
+        fxBolt(from, to, 0.28, [0.45, 1.35, 2.1], 0.1);
+        fxSparks(to[0], to[1], to[2], 6, 4.0, 0.9, 2.0, 3.0, { grav: 3, size: 0.065 });
+        const cx = cur.x;
+        const cz = cur.z;
+        hitMonster(cur, dmg, 'zap', 0, 0, this, { dmgType: 'magic' });
+        dmg *= chainDecay;
+        from = to;
+        let nb: Monster | null = null;
+        let nd = jumpRadius * jumpRadius;
+        for (const m of G.mons) {
+          if (m.dead || m.hp <= 0 || !m.vis || hit.includes(m)) continue;
+          const dd = dist2(cx, cz, m.x, m.z);
+          if (dd < nd) {
+            nd = dd;
+            nb = m;
+          }
+        }
+        cur = nb;
+      }
+      lightFlash(this.x, cpY, this.z, 0x6ce8ff, 380, 0.24, 15);
+      sfx('zap', this.x, this.z, 1.05, 0.8);
+      FX.shake = Math.min(1, FX.shake + 0.1);
+    }
+  }
+
   updGuard(dt: number, d: TowerDef, lvl: number): void {
+    const up = getUpgradeBonuses(G.upgrades);
+    const bdef = this.branch ? BRANCH_DEF[this.branch] : null;
     for (let i = this.men.length - 1; i >= 0; i--) if (this.men[i].gone) this.men.splice(i, 1);
-    if (this.men.length < d.n![lvl]) {
+    const maxMen = bdef?.n ?? d.n![Math.min(2, lvl)];
+    if (this.men.length < maxMen) {
       this.respawn -= dt;
       if (this.respawn <= 0) {
-        this.respawn = this.men.length === 0 && G.t < 4 ? 0.5 : d.rate[lvl];
+        const fm = DATA.combat.footman;
+        this.respawn = (this.men.length === 0 && G.t < fm.respawnEarlyT ? fm.respawnEarlyCd : d.rate[Math.min(2, lvl)]) * up.barracksRespawnMul;
         spawnFootman(this);
       }
     }
+  }
+
+  setRally(wx: number, wz: number): void {
+    const B = G.B;
+    const step = B.L / Math.max(1, B.n - 1);
+    let bestS = this.rallyS;
+    let bestD2 = Infinity;
+    const r2 = this.range * this.range;
+    for (let i = 0; i < B.n; i++) {
+      const px = B.px[i];
+      const pz = B.pz[i];
+      if (dist2(px, pz, this.x, this.z) > r2) continue;
+      const d2 = dist2(px, pz, wx, wz);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestS = i * step;
+      }
+    }
+    if (bestD2 === Infinity) {
+      const near = pathNear(B, wx, wz, this.rallyS, B.n);
+      bestS = near.s;
+    }
+    this.rallyS = clamp(bestS, B.cave.s + 1.2, B.L - 1.2);
+    const rp = pathAt(B, this.rallyS, _ap);
+    this.rallyX = rp.x;
+    this.rallyZ = rp.z;
+    for (const f of this.men) {
+      f.rallyS = this.rallyS;
+      if (f.target && Math.abs(f.target.s - this.rallyS) > 3.2) {
+        if (f.target.foe === f) f.target.foe = null;
+        f.target.men = Math.max(0, f.target.men - 1);
+        f.target = null;
+      }
+    }
+    fxTimed(4, rp.x, rp.y + 0.12, rp.z, 1.6, 1.6, 0.45, 1.35, 2.2, 0.8, 0.45, { ground: true });
+    sfx('buildDone', rp.x, rp.z, 0.78, 0.7);
   }
 
   dispose(): void {
@@ -1002,11 +1182,50 @@ export class Tower implements TowerEntity {
   }
 }
 
-export function shootArrow(x: number, y: number, z: number, m: Monster, dmg: number, tower: TowerEntity): void {
+export function shootArrow(
+  x: number,
+  y: number,
+  z: number,
+  m: Monster,
+  dmg: number,
+  tower: TowerEntity,
+  opts?: { dmgType?: DamageType; pierce?: number; shred?: number; crit?: boolean }
+): void {
   const dist = Math.hypot(m.x - x, m.z - z);
   const T = clamp(dist / 14, 0.22, 0.62);
   const q = aimPoint(m, T, _ap2);
-  G.arrows.push({ x0: x, y0: y, z0: z, tx: q.x, ty: q.y, tz: q.z, t: 0, T, m, dmg, tower, x, y, z, dx: 0, dy: 0, dz: 1, arc: 0.25 + dist * 0.07, alive: true, lI: 22, lCol: 0xff9040, lx: x, ly: y, lz: z, lseed: rnd() * 9, ember: 0 });
+  G.arrows.push({
+    x0: x,
+    y0: y,
+    z0: z,
+    tx: q.x,
+    ty: q.y,
+    tz: q.z,
+    t: 0,
+    T,
+    m,
+    dmg,
+    tower,
+    x,
+    y,
+    z,
+    dx: 0,
+    dy: 0,
+    dz: 1,
+    arc: 0.25 + dist * 0.07,
+    dmgType: opts?.dmgType,
+    pierce: opts?.pierce,
+    shred: opts?.shred,
+    crit: opts?.crit,
+    alive: true,
+    lI: 22,
+    lCol: 0xff9040,
+    lx: x,
+    ly: y,
+    lz: z,
+    lseed: rnd() * 9,
+    ember: 0,
+  });
 }
 
 export function arrowMatrix(x: number, y: number, z: number, dx: number, dy: number, dz: number): THREE.Matrix4 {
@@ -1064,7 +1283,18 @@ export function updateProjectiles(dt: number): void {
         fxSparks(a.x, a.y, a.z, 5, 3, 3, 1.5, 0.4, { size: 0.055, grav: 6 });
         fxTimed(2, a.x, a.y, a.z, 0.9, 0.9, 1.6, 0.8, 0.25, 0.8, 0.12);
         sfx('arrowHit', a.x, a.z, 0.55, rnd());
-        hitMonster(m, a.dmg, 'arrow', a.dx, a.dz, a.tower);
+        hitMonster(m, a.dmg, 'arrow', a.dx, a.dz, a.tower, {
+          dmgType: a.dmgType ?? 'physical',
+          pierce: a.pierce,
+          shred: a.shred,
+          crit: a.crit,
+        });
+        if (a.tower && 'branch' in a.tower && a.tower.branch === 'ranger') {
+          const rt = BRANCH_DEF.ranger.traits;
+          m.poisonT = Math.max(m.poisonT, rt.poisonDur ?? 3.2);
+          m.poisonDps = Math.max(m.poisonDps, rt.poisonDps ?? 9);
+          if (!m.def.boss && rnd() < (rt.rootChance ?? 0.18)) m.rootT = Math.max(m.rootT, rt.rootDur ?? 1.6);
+        }
       } else if (!m || !m.fly) {
         const gy = B.heightAt(a.x, a.z);
         G.stuck.push({ x: a.x, y: gy + 0.12, z: a.z, dx: a.dx, dy: Math.min(-0.5, a.dy), dz: a.dz, life: 3.2 });
@@ -1113,18 +1343,38 @@ export function updateProjectiles(dt: number): void {
 export function explodeAt(x: number, y: number, z: number, dmg: number, splash: number, tower: TowerEntity): void {
   const sc = splash / 1.7;
   fxExplosion(x, y, z, sc);
-  FX.decals.add(G.B.heightAt, x, z, splash * 1.2, 0.016, 0.013, 0.011, 0.85, 45);
+  FX.decals?.add(G.B.heightAt, x, z, splash * 1.2, 0.016, 0.013, 0.011, 0.85, 45);
   sfx('explode', x, z, 1, clamp(sc - 0.6, 0, 1));
   for (const m of G.mons) {
     if (m.dead || m.hp <= 0 || m.fly || !m.vis) continue;
     const d = Math.hypot(m.x - x, m.z - z);
     if (d > splash + m.rad) continue;
-    const k = lerp(1, 0.45, sat(d / splash));
+    const k = lerp(1, DATA.combat.explosionMinFalloff, sat(d / splash));
     const l = d || 1;
-    hitMonster(m, dmg * k, 'blast', (m.x - x) / l, (m.z - z) / l, tower);
+    hitMonster(m, dmg * k, 'blast', (m.x - x) / l, (m.z - z) / l, tower, { dmgType: 'physical' });
   }
   for (let i = 0; i < 5; i++) {
     _tm.compose(_tv.set(x + rr(-0.3, 0.3), y + 0.2, z + rr(-0.3, 0.3)), _tq.set(rr(-1, 1), rr(-1, 1), rr(-1, 1), 1).normalize(), _ts.set(0.6, 0.6, 0.6));
     addDebris(KIT.rubble, _tm, [0.5, 0.45, 0.4], rr(-3, 3), rr(3, 6), rr(-3, 3), rr(4, 10), rr(1.6, 2.6));
+  }
+  if (tower && 'branch' in tower && tower.branch === 'bertha') {
+    const bt = BRANCH_DEF.bertha.traits;
+    const clusterCount = bt.clusterCount ?? 3;
+    const clusterOffset = bt.clusterOffset ?? 1.9;
+    const clusterRadiusSq = bt.clusterRadiusSq ?? 2.4;
+    const clusterDmgMul = bt.clusterDmgMul ?? 0.35;
+    for (let c = 0; c < clusterCount; c++) {
+      const a = (c / clusterCount) * TAU + rr(-0.3, 0.3);
+      const bx = x + Math.cos(a) * clusterOffset;
+      const bz = z + Math.sin(a) * clusterOffset;
+      const by = G.B.heightAt(bx, bz);
+      fxExplosion(bx, by + 0.2, bz, 0.72);
+      for (const m of G.mons) {
+        if (m.dead || m.hp <= 0 || m.fly || !m.vis) continue;
+        if (dist2(m.x, m.z, bx, bz) <= clusterRadiusSq) {
+          hitMonster(m, dmg * clusterDmgMul, 'blast', (m.x - bx) * 0.5, (m.z - bz) * 0.5, tower, { dmgType: 'physical' });
+        }
+      }
+    }
   }
 }

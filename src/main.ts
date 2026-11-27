@@ -3,22 +3,27 @@ import * as THREE from 'three';
 import type { GamePhase, TowerKind } from '@/core/types';
 import { G } from '@/core/state';
 import { CAM, applyCamera, updateCamera } from '@/core/camera';
+import { type GameSettings, QUALITY_CONFIG, SETTINGS, onSettingsChange, resetAllSettings, updateSetting } from '@/core/settings';
 import { C, HASH, lerp, mulC, rnd, rr, sat, swapRemove } from '@/core/util';
 import { AU } from '@/audio/synth';
 import { COL, L_CLOTH, L_METAL, L_WOOD, SH } from '@/render/gfx';
 import { R, initRenderer, renderFrame, resizeRenderer } from '@/render/post';
-import { FX, LT, type TorchOwner, collectMistLights, endFX, fxPart, fxSmoke, fxTimed, initFX, initLights, updateFX, updateLights, updateTorchLights } from '@/render/fx';
-import { initWeather } from '@/render/weather';
+import { FX, LT, type TorchOwner, applyLightQuality, collectMistLights, endFX, fxPart, fxSmoke, fxTimed, initFX, initLights, updateFX, updateLights, updateTorchLights } from '@/render/fx';
+import { WX, initWeather, setWeatherDensity } from '@/render/weather';
 import { BIOME, BIOMES } from '@/world/biome';
-import { MAT, buildBoard, initMaterials } from '@/world/terrain';
+import { MAT, buildBoard, initMaterials, pathAt } from '@/world/terrain';
 import { KIT, PartBatch, beginParts, endParts, initKits, updateDebris } from '@/entities/rig';
+import { DATA, patchBalance, resetBalance } from '@/data';
 import { MON, drawFootman, drawMonster, hitMonster, spawnMonster, updateUnits } from '@/gameplay/monsters';
+import { buyUpgrade, loadCampaignProgress, resetUpgrades, saveCampaignProgress } from '@/gameplay/campaign';
+import { commandHero, drawHero, updateHero } from '@/gameplay/hero';
+import { clearExpiredSelection, castMeteor, castReinforce, updateSpells } from '@/gameplay/spells';
 import { updateProjectiles } from '@/gameplay/towers';
-import { AI, activateBoard, aiThink, beginBattle, buildTower, setPhase, updatePhase, updateWaves, upgradeTower } from '@/gameplay/game';
+import { AI, activateBoard, aiThink, beginBattle, buildTower, callWaveEarly, sellTower, setPhase, specializeTower, startStage, updatePhase, updateWaves, upgradeTower } from '@/gameplay/game';
 import { toyBridge } from '@/platform/toyBridge';
-import { PX } from '@/ui/pixelFont';
+import { UIX } from '@/ui/uiAssets';
 import { UI } from '@/ui/hud';
-import { EN, T, getLocale, setLocale } from '@/i18n';
+import { EN, T, setLocale } from '@/i18n';
 
 const _mm = new THREE.Matrix4();
 const _mq = new THREE.Quaternion();
@@ -26,6 +31,7 @@ const _mv = new THREE.Vector3();
 const _ms = new THREE.Vector3(1, 1, 1);
 const _upv = new THREE.Vector3(0, 1, 0);
 const _torch: TorchOwner[] = [];
+const _cp = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
 
 export function step(rdt: number): void {
   G.slowmo = Math.max(0, G.slowmo - rdt);
@@ -42,11 +48,69 @@ export function step(rdt: number): void {
     aiThink(dt);
     for (const t of G.towers) if (t.alive) t.update(dt);
     updateUnits(dt);
+    updateHero(dt);
+    updateSpells(dt);
+    clearExpiredSelection();
     for (let i = G.mons.length - 1; i >= 0; i--) if (G.mons[i].dead) swapRemove(G.mons, i);
     updateProjectiles(dt);
+    for (let i = G.floats.length - 1; i >= 0; i--) {
+      const f = G.floats[i];
+      f.t += dt;
+      f.y += dt * 0.85;
+      if (f.t >= f.dur) swapRemove(G.floats, i);
+    }
     for (const m of G.mons) drawMonster(m, G.t);
     for (const f of G.men) if (!f.dead) drawFootman(f);
+    drawHero();
+    for (const m of G.meteors) {
+      FX.segs.push(
+        m.x,
+        m.y,
+        m.z,
+        0.32,
+        m.x - m.vx * 0.14,
+        m.y - m.vy * 0.14,
+        m.z - m.vz * 0.14,
+        0.04,
+        3.4,
+        1.25,
+        0.25,
+        0.95
+      );
+      FX.add.push(m.x, m.y, m.z, 2.1, 2.1, 0, 0, 3.2, 1.15, 0.25, 0.95, 2, 0, 0, 0);
+    }
+    for (const bz of G.burnZones) {
+      const fade = sat(bz.t / 1.2);
+      FX.add.push(bz.x, bz.y + 0.08, bz.z, bz.r * 1.9, bz.r * 1.9, 0, 0, 2.2, 0.65, 0.12, 0.28 * fade, 4, 0, 0.45, 1);
+    }
     if (G.phase === 'play') {
+      if (!G.spawning && !G.bossWave && G.nextIn > 0) {
+        const gap = 4.2;
+        const offset = (G.t * 2.2) % gap;
+        for (let s = B.cave.s + 1.8 + offset; s < B.L - 1.8; s += gap) {
+          const p = pathAt(B, s, _cp);
+          const py = p.y + 0.12;
+          const rx = -p.tz;
+          const rz = p.tx;
+          const fade = Math.sin(sat((s - B.cave.s) / Math.max(4, B.L - B.cave.s)) * Math.PI);
+          const a = (0.35 + 0.35 * fade);
+          const tx = p.x + p.tx * 0.42;
+          const tz = p.z + p.tz * 0.42;
+          FX.segs.push(tx, py, tz, 0.09, p.x + rx * 0.45 - p.tx * 0.12, py, p.z + rz * 0.45 - p.tz * 0.12, 0.05, 2.6, 1.75, 0.55, a);
+          FX.segs.push(tx, py, tz, 0.09, p.x - rx * 0.45 - p.tx * 0.12, py, p.z - rz * 0.45 - p.tz * 0.12, 0.05, 2.6, 1.75, 0.55, a);
+          FX.add.push(p.x, py, p.z, 1.2, 1.2, 0, 0, 2.2, 1.4, 0.45, a * 0.35, 2, 0, 0, 0);
+        }
+      }
+      for (const tw of G.towers) {
+        if (!tw.alive || tw.kind !== 'guard') continue;
+        const focused = UI.menu?.tower === tw || UI.rallyTower === tw || UI.hover?.tower === tw;
+        if (!focused && Math.abs(tw.rallyS - tw.pad.s) < 0.1) continue;
+        const ry = B.heightAt(tw.rallyX, tw.rallyZ);
+        const pulse = focused ? 0.65 + 0.35 * Math.sin(G.t * 6) : 0.45;
+        FX.segs.push(tw.rallyX, ry + 0.05, tw.rallyZ, 0.05, tw.rallyX, ry + 1.15, tw.rallyZ, 0.035, 0.6, 1.35, 2.4, pulse);
+        FX.segs.push(tw.rallyX, ry + 1.05, tw.rallyZ, 0.06, tw.rallyX + 0.42, ry + 0.92, tw.rallyZ + 0.15, 0.03, 0.5, 1.4, 2.6, pulse);
+        FX.add.push(tw.rallyX, ry + 0.09, tw.rallyZ, focused ? 1.85 : 1.3, focused ? 1.85 : 1.3, 0, 0, 0.45, 1.35, 2.35, 0.55 * pulse, 4, 0, 0.55, 1);
+      }
       const k0 = (G.gold >= 70 ? 1 : 0.5) * (UI.manual ? 1.25 : 1);
       for (let i = 0; i < B.pads.length; i++) {
         const p = B.pads[i];
@@ -161,7 +225,7 @@ function frame(now: number): void {
       _fast = ms < 18.6 ? _fast + 1 : 0;
     }
     _hold -= _acc;
-    if (!HASH.noscale) {
+    if (!HASH.noscale && !R.manualQuality) {
       if (_slow >= 3 && R.quality <= 0.55 && !R.lite) {
         R.lite = 1;
         _slow = 0;
@@ -188,10 +252,26 @@ function frame(now: number): void {
   }
 }
 
+function applyGameSettings(s: GameSettings, isBoot = false): void {
+  const q = QUALITY_CONFIG[s.quality];
+  const needResize = R.quality !== q.scale || R.maxW !== q.maxW;
+  R.quality = q.scale;
+  R.maxW = q.maxW;
+  R.manualQuality = true;
+  R.tiltShift = s.tiltShift;
+  R.bloom = q.bloom;
+  R.lite = s.quality === 'low' ? 1 : 0;
+  CAM.autoFollow = s.autoCamera;
+  FX.shakeK = s.shake === 'full' ? 1 : s.shake === 'low' ? 0.35 : 0;
+  setLocale(s.lang);
+  AU.setMuted(s.muted);
+  if (LT.moon) applyLightQuality(q);
+  if (WX.mesh) setWeatherDensity(q.weatherCount);
+  if (!isBoot && needResize) resizeRenderer();
+}
+
 function boot(): void {
-  setLocale(getLocale());
-  if (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches && !HASH.noscale) R.quality = 0.85;
-  if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) FX.shakeK = 0.25;
+  applyGameSettings(SETTINGS, true);
   initRenderer();
   initMaterials();
   resizeRenderer();
@@ -199,6 +279,9 @@ function boot(): void {
   initFX();
   initWeather();
   initKits();
+  applyLightQuality(QUALITY_CONFIG[SETTINGS.quality]);
+  setWeatherDensity(QUALITY_CONFIG[SETTINGS.quality].weatherCount);
+  onSettingsChange(s => applyGameSettings(s, false));
   UI.init();
   KIT.marker = new PartBatch(S => {
     const gold = mulC(COL.gold, 0.85);
@@ -213,7 +296,11 @@ function boot(): void {
     S.rock(0.12, -0.2, 0.04, 0.15, C(0x767b88), {});
     S.rock(0.09, 0.22, 0.03, -0.12, C(0x4c505c), {});
   }, 14, { rad: 0.1 });
-  G.boardSeed = HASH.seed ? +HASH.seed : 1 + Math.floor(Math.random() * 9000);
+  const saved = loadCampaignProgress();
+  G.stageStars = saved.stageStars;
+  G.upgrades = saved.upgrades;
+  G.endlessUnlocked = saved.endlessUnlocked;
+  G.boardSeed = HASH.seed ? +HASH.seed : 101;
   G.boardIndex = +(HASH.board || 0);
   G.level = +(HASH.level || 0);
   {
@@ -253,7 +340,7 @@ function boot(): void {
     LT,
     FX,
     AI,
-    PX,
+    UIX,
     MON,
     step,
     setPhase,
@@ -296,6 +383,27 @@ function boot(): void {
       }
       return t.kind + t.lvl;
     },
+    actions: {
+      SETTINGS,
+      updateSetting,
+      resetAllSettings,
+      buildTower,
+      upgradeTower,
+      specializeTower,
+      sellTower,
+      startStage,
+      callWaveEarly,
+      castMeteor,
+      castReinforce,
+      commandHero,
+      buyUpgrade,
+      resetUpgrades,
+    },
+    balance: {
+      DATA,
+      patchBalance: patchBalance as (p: unknown) => unknown,
+      resetBalance,
+    },
   };
   if (HASH.k) G.k = +HASH.k;
   if (HASH.ff) {
@@ -326,13 +434,23 @@ function boot(): void {
     if (typeof cloud.totalSlain === 'number' && cloud.totalSlain > G.totalSlain) {
       G.totalSlain = cloud.totalSlain;
     }
+    if (Array.isArray(cloud.stageStars)) {
+      for (let i = 0; i < 5; i++) {
+        G.stageStars[i] = Math.max(G.stageStars[i] || 0, Math.min(3, Math.floor(Number(cloud.stageStars[i]) || 0)));
+      }
+      if (G.stageStars[4] > 0) G.endlessUnlocked = true;
+      saveCampaignProgress({ stageStars: G.stageStars, upgrades: G.upgrades, endlessUnlocked: G.endlessUnlocked });
+    }
+    if (cloud.endlessUnlocked) G.endlessUnlocked = true;
   });
   toyBridge.bindLifecycleSave(() => ({
     bestWave: G.best,
     totalSlain: G.totalSlain,
     muted: AU.muted,
-    pixelMode: R.pixelMode,
     updatedAt: Date.now(),
+    stageStars: G.stageStars,
+    upgrades: G.upgrades,
+    endlessUnlocked: G.endlessUnlocked,
   }));
   if (HASH.manual) return;
   _last = performance.now();

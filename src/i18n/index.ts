@@ -12,6 +12,18 @@ function resolveInitialLocale(): LocaleCode {
   const raw = typeof HASH.lang === 'string' ? HASH.lang.toLowerCase() : '';
   if (raw === 'en' || raw === 'en-us') return 'en';
   if (raw === 'zh' || raw === 'zh-cn') return 'zh-CN';
+  try {
+    const saved =
+      typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
+        ? localStorage.getItem('cinderwatch.settings.v1')
+        : null;
+    if (saved) {
+      const parsed = JSON.parse(saved) as { lang?: string };
+      if (parsed.lang === 'en' || parsed.lang === 'zh-CN') return parsed.lang;
+    }
+  } catch (_e) {
+    // Ignore storage read errors
+  }
   return 'zh-CN';
 }
 

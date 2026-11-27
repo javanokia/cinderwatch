@@ -21,7 +21,7 @@ describe('platform/toyBridge', () => {
     expect(bridge.user?.nickname).toBe('TestDefender');
 
     const ok = await bridge.saveCloudState(
-      { bestWave: 12, totalSlain: 88, muted: true, pixelMode: false, updatedAt: 123456 },
+      { bestWave: 12, totalSlain: 88, muted: true, updatedAt: 123456 },
       true
     );
     expect(ok).toBe(true);
@@ -32,7 +32,6 @@ describe('platform/toyBridge', () => {
       bestWave: 12,
       totalSlain: 88,
       muted: true,
-      pixelMode: false,
       updatedAt: 123456,
     });
   });

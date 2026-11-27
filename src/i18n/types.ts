@@ -1,4 +1,4 @@
-import type { BiomeKey, TowerKind } from '@/core/types';
+import type { BiomeKey, TowerBranch, TowerKind, UpgradeCategory } from '@/core/types';
 
 export type LocaleCode = 'zh-CN' | 'en';
 
@@ -31,6 +31,41 @@ export interface LocaleMessages {
   };
   biomes: Record<BiomeKey, string>;
   towers: Record<TowerKind, TowerLocale>;
+  branches: Record<TowerBranch, { name: string; desc: [string, string] }>;
+  upgradeTree: {
+    title: string;
+    availableStars: (n: number) => string;
+    reset: string;
+    close: string;
+    tierLabel: (lvl: number) => string;
+    maxed: string;
+    cats: Record<UpgradeCategory, { name: string; tiers: [string, string, string] }>;
+  };
+  campaign: {
+    title: string;
+    stageName: (idx: number, biomeName: string) => string;
+    wavesCount: (n: number) => string;
+    endlessTitle: string;
+    endlessDesc: string;
+    endlessLocked: string;
+    playStage: string;
+    victoryTitle: string;
+    defeatTitle: string;
+    nextStage: string;
+    retryStage: string;
+    openUpgrades: string;
+    openStages: string;
+    enterEndless: string;
+    livesLeft: (n: number) => string;
+  };
+  hero: {
+    name: string;
+    short: string;
+    levelLabel: (lv: number) => string;
+    respawnIn: (sec: number) => string;
+    moveHint: string;
+    tip: string;
+  };
   monsters: Record<string, MonsterLocale>;
   banners: {
     wave: (wave: number) => string;
@@ -39,7 +74,7 @@ export interface LocaleMessages {
     defeat: string;
   };
   hud: {
-    waveLabel: (wave: number) => string;
+    waveLabel: (wave: number, total?: number) => string;
     callNow: (bonus: number, touch: boolean) => string;
     nextWaveIn: (sec: number) => string;
     onTheRoad: (count: number) => string;
@@ -54,8 +89,6 @@ export interface LocaleMessages {
     speedTip: string;
     soundTip: (ready: boolean, muted: boolean) => string;
     tapForSound: (touch: boolean) => string;
-    pixelShort: string;
-    pixelTip: (on: boolean) => string;
     rankShort: string;
     rankTip: string;
     rankTitle: string;
@@ -97,5 +130,47 @@ export interface LocaleMessages {
     introSubtitle: (biomeName: string) => string;
     introFallbackLines: (biomeName: string) => [string, string, string];
     bestRun: (wave: number) => string;
+    rallyLabel: string;
+    rallyHint: string;
+    spellMeteor: string;
+    spellMeteorTip: string;
+    spellReinforce: string;
+    spellReinforceTip: string;
+    spellCastHint: (name: string) => string;
+    waveIncoming: string;
+    waveFlagTip: (bonus: number) => string;
+    armorLabel: (pct: number) => string;
+    magicResLabel: (pct: number) => string;
+    armorNone: string;
+    flyTag: string;
+    stagesShort: string;
+    upgradesShort: (stars: number) => string;
+    stagesTip: string;
+    upgradesTip: string;
+    specializeTitle: string;
+  };
+  settings: {
+    btnShort: string;
+    btnTip: string;
+    title: string;
+    quality: string;
+    qualityLow: string;
+    qualityMed: string;
+    qualityHigh: string;
+    tiltShift: string;
+    language: string;
+    langZh: string;
+    langEn: string;
+    autoCamera: string;
+    shake: string;
+    shakeFull: string;
+    shakeLow: string;
+    shakeOff: string;
+    audio: string;
+    showFps: string;
+    on: string;
+    off: string;
+    reset: string;
+    close: string;
   };
 }

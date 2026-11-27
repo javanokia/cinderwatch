@@ -32,8 +32,10 @@ export interface CloudSavePayload {
   bestWave: number;
   totalSlain: number;
   muted: boolean;
-  pixelMode: boolean;
   updatedAt: number;
+  stageStars?: number[];
+  upgrades?: Record<string, number>;
+  endlessUnlocked?: boolean;
 }
 
 export interface LeaderboardState {
@@ -184,13 +186,12 @@ export class ToyBridge {
     if (!api.getCloudStorage) return null;
     try {
       const getCloudStorage = api.getCloudStorage.bind(api);
-      const res = await callWithBackoff(() => getCloudStorage(['bestWave', 'totalSlain', 'muted', 'pixelMode', 'updatedAt']));
+      const res = await callWithBackoff(() => getCloudStorage(['bestWave', 'totalSlain', 'muted', 'updatedAt']));
       if (!res || Object.keys(res).length === 0) return null;
       return {
         bestWave: res.bestWave !== undefined ? Number(res.bestWave) || 0 : undefined,
         totalSlain: res.totalSlain !== undefined ? Number(res.totalSlain) || 0 : undefined,
         muted: res.muted !== undefined ? res.muted === '1' : undefined,
-        pixelMode: res.pixelMode !== undefined ? res.pixelMode === '1' : undefined,
         updatedAt: res.updatedAt !== undefined ? Number(res.updatedAt) || 0 : 0,
       };
     } catch (_e) {
@@ -227,7 +228,6 @@ export class ToyBridge {
           bestWave: String(Math.max(0, Math.floor(s.bestWave || 0))),
           totalSlain: String(Math.max(0, Math.floor(s.totalSlain || 0))),
           muted: s.muted ? '1' : '0',
-          pixelMode: s.pixelMode ? '1' : '0',
           updatedAt: String(s.updatedAt || Date.now()),
         })
       );

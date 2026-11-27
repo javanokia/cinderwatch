@@ -1,0 +1,55 @@
+{
+  "maxLives": 20,
+  "starThresholds": {
+    "threeLives": 18,
+    "threeRatio": 0.9,
+    "twoLives": 10,
+    "twoRatio": 0.5
+  },
+  "stages": [
+    { "idx": 0, "biomeKey": "ashen", "seed": 101, "waves": 6, "startGold": 320 },
+    { "idx": 1, "biomeKey": "frost", "seed": 202, "waves": 7, "startGold": 360 },
+    { "idx": 2, "biomeKey": "fen", "seed": 303, "waves": 8, "startGold": 400 },
+    { "idx": 3, "biomeKey": "ember", "seed": 404, "waves": 9, "startGold": 440 },
+    { "idx": 4, "biomeKey": "dunes", "seed": 505, "waves": 10, "startGold": 480 }
+  ],
+  "endless": {
+    "startGoldBase": 300,
+    "startGoldPerLevel": 80,
+    "wavesPerLevel": 5
+  },
+  "upgradeCategories": ["archer", "barracks", "mage", "artillery", "meteor", "hero"],
+  "upgradeCosts": [1, 2, 3],
+  "upgradeEffects": {
+    "archer": {
+      "dmgMulPerTier": 0.1,
+      "rangeBonusAtTier2": 0.6,
+      "critBonusAtTier3": 0.08
+    },
+    "barracks": {
+      "hpMulPerTier": 0.14,
+      "armorAtTier2": 0.15,
+      "respawnMulAtTier3": 0.72
+    },
+    "mage": {
+      "dmgMulPerTier": 0.1,
+      "slowBonusAtTier2": 0.1,
+      "shredAtTier3": 0.25
+    },
+    "artillery": {
+      "dmgMulPerTier": 0.12,
+      "splashMulAtTier2": 1.15,
+      "costMulAtTier3": 0.9
+    },
+    "meteor": {
+      "dmgMulPerTier": 0.15,
+      "cdReduceAtTier2": 4,
+      "burnBonusAtTier3": 1.5
+    },
+    "hero": {
+      "hpMulPerTier": 0.16,
+      "dmgMulPerTier": 0.14,
+      "respawnReduceByTier": [0, 0, 2, 4]
+    }
+  }
+}

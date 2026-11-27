@@ -22,13 +22,16 @@ export const R: RendererState = {
   dpr: 1,
   iw: 2,
   ih: 2,
-  maxIH: 620,
-  maxPix: 690000,
   quality: 1,
+  maxW: 2560,
+  tiltShift: true,
+  bloom: true,
+  manualQuality: false,
   cssW: 2,
   cssH: 2,
   safe: [0, 0, 0, 0],
   lite: 0,
+  mobile: false,
   opt: !HASH.noopt,
   viewH: 27,
   viewW: 40,
@@ -39,14 +42,11 @@ export const R: RendererState = {
   px: 0.04,
   frameDt: 1 / 60,
   fpsText: '',
-  sub: new THREE.Vector2(),
-  ditherOfs: new THREE.Vector2(),
   focusZ: 60,
   dofScale: 1,
   dofD: 20,
   fade: 0,
   exposure: 1.0,
-  pixelMode: false,
   rt: {},
   mats: {},
   fsScene: null as unknown as THREE.Scene,
@@ -73,13 +73,8 @@ function fsMat(
   });
 }
 
-function resolveInitialPixelMode(): boolean {
-  if (HASH.pixel === '1' || HASH.pixel === 'true') return true;
-  return false;
-}
-
 export function initRenderer(): void {
-  R.pixelMode = resolveInitialPixelMode();
+  R.mobile = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
   const canvas = (R.canvas = document.getElementById('gl') as HTMLCanvasElement);
   const r = (R.renderer = new THREE.WebGLRenderer({
     canvas,
@@ -90,9 +85,9 @@ export function initRenderer(): void {
   }));
   r.setPixelRatio(1);
   r.shadowMap.enabled = true;
-  r.shadowMap.type = THREE.PCFShadowMap;
+  r.shadowMap.type = THREE.PCFSoftShadowMap;
   r.toneMapping = THREE.NoToneMapping;
-  r.setClearColor(new THREE.Color(0.0035, 0.005, 0.011), 1);
+  r.setClearColor(new THREE.Color(0.09, 0.145, 0.22), 1);
   r.info.autoReset = false;
   R.scene = new THREE.Scene();
   R.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 220);
@@ -126,10 +121,9 @@ export function initRenderer(): void {
       uTime: SH.uTime,
       uLightPos: { value: R.lightPos },
       uLightCol: { value: R.lightCol },
-      uMistAmb: { value: new THREE.Vector3(0.05, 0.08, 0.14) },
-      uMist: { value: new THREE.Vector4(-0.3, 0.42, 0.75, 0.1) },
-      uAO: { value: new THREE.Vector3(1.0, 18, 0.7) },
-      uDither: { value: R.ditherOfs },
+      uMistAmb: { value: new THREE.Vector3(0.35, 0.48, 0.62) },
+      uMist: { value: new THREE.Vector4(-1.2, 0.45, 0.32, 0.22) },
+      uAO: { value: new THREE.Vector3(0.85, 16, 0.7) },
       uWind: { value: new THREE.Vector2() },
     },
     { NL: R.NL }
@@ -141,13 +135,12 @@ export function initRenderer(): void {
     uPx: { value: new THREE.Vector2() },
     uDof: { value: new THREE.Vector4(0.3, 0.02, 0.06, 9) },
     uNear: { value: new THREE.Vector4(0.05, 0.04, 0.5, 0.25) },
-    uDither: { value: R.ditherOfs },
   });
 
   M.bright = fsMat(brightFrag, {
     tColor: { value: null },
     uPx: { value: new THREE.Vector2() },
-    uThr: { value: new THREE.Vector2(1.1, 1.6) },
+    uThr: { value: new THREE.Vector2(1.38, 2.05) },
   });
 
   M.blur = fsMat(blurFrag, {
@@ -159,21 +152,14 @@ export function initRenderer(): void {
     tColor: { value: null },
     tBloomA: { value: null },
     tBloomB: { value: null },
-    uGrade: { value: new THREE.Vector4(1.0, 0.92, 0.55, 1.0) },
-    uBloom: { value: new THREE.Vector3(0.35, 0.5, 28) },
-    uLift: { value: new THREE.Vector3(0.01, 0.016, 0.03) },
-    uDither: { value: R.ditherOfs },
-    uRes: { value: new THREE.Vector2() },
-    uPixelMode: { value: 0 },
+    uGrade: { value: new THREE.Vector4(1.0, 1.06, 0.35, 1.0) },
+    uBloom: { value: new THREE.Vector3(0.22, 0.30, 28) },
+    uLift: { value: new THREE.Vector3(0.02, 0.025, 0.035) },
   });
 
   M.up = fsMat(upFrag, {
     tColor: { value: null },
     uTex: { value: new THREE.Vector2() },
-    uOut: { value: new THREE.Vector2() },
-    uSub: { value: R.sub },
-    uGrain: { value: 0.035 },
-    uSeed: { value: 0 },
   });
 }
 
@@ -194,24 +180,12 @@ export function resizeRenderer(): void {
     R.safe = [v('paddingLeft'), v('paddingTop'), v('paddingRight'), v('paddingBottom')];
   }
   R.renderer.setSize(dw, dh, false);
-  let ih: number;
-  let iw: number;
-  if (R.pixelMode) {
-    const texel = Math.max(2, Math.sqrt((dw * dh) / R.maxPix), Math.min(dw, dh) / R.maxIH);
-    ih = Math.round((dh / texel) * R.quality);
-    ih = Math.max(ih, Math.min(dh, 240));
-    iw = Math.max(8, Math.round((dw * ih) / dh));
-    if (iw > 1500) {
-      ih = Math.round((ih * 1500) / iw);
-      iw = 1500;
-    }
-  } else {
-    ih = Math.max(8, Math.round(dh * R.quality));
-    iw = Math.max(8, Math.round(dw * R.quality));
-    if (iw > 1920) {
-      ih = Math.round((ih * 1920) / iw);
-      iw = 1920;
-    }
+  const maxW = R.maxW || (R.mobile ? 1280 : 2560);
+  let ih = Math.max(8, Math.round(dh * R.quality));
+  let iw = Math.max(8, Math.round(dw * R.quality));
+  if (iw > maxW) {
+    ih = Math.round((ih * maxW) / iw);
+    iw = maxW;
   }
   R.iw = iw;
   R.ih = ih;
@@ -219,18 +193,12 @@ export function resizeRenderer(): void {
     R.rt[k].dispose();
     if (R.rt[k].depthTexture) R.rt[k].depthTexture!.dispose();
   }
-  const mk = (
-    w: number,
-    h: number,
-    type: THREE.TextureDataType,
-    filter: THREE.MagnificationTextureFilter,
-    depth: boolean
-  ) => {
+  const mk = (w: number, h: number, type: THREE.TextureDataType, depth: boolean) => {
     const t = new THREE.WebGLRenderTarget(w, h, {
       type,
       format: THREE.RGBAFormat,
-      minFilter: filter,
-      magFilter: filter,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
       depthBuffer: !!depth,
       stencilBuffer: false,
       generateMipmaps: false,
@@ -242,20 +210,18 @@ export function resizeRenderer(): void {
     return t;
   };
   const HF = THREE.HalfFloatType;
-  const NE = THREE.NearestFilter;
-  const LI = THREE.LinearFilter;
-  R.rt.scene = mk(iw, ih, HF, NE, true);
-  R.rt.atmo = mk(iw, ih, HF, NE, false);
-  R.rt.dof = mk(iw, ih, HF, LI, false);
+  R.rt.scene = mk(iw, ih, HF, true);
+  R.rt.atmo = mk(iw, ih, HF, false);
+  R.rt.dof = mk(iw, ih, HF, false);
   const bw = Math.max(4, iw >> 1);
   const bh = Math.max(4, ih >> 1);
   const cw = Math.max(2, iw >> 2);
   const ch = Math.max(2, ih >> 2);
-  R.rt.bA = mk(bw, bh, HF, LI, false);
-  R.rt.bA2 = mk(bw, bh, HF, LI, false);
-  R.rt.bB = mk(cw, ch, HF, LI, false);
-  R.rt.bB2 = mk(cw, ch, HF, LI, false);
-  R.rt.final = mk(iw, ih, THREE.UnsignedByteType, LI, false);
+  R.rt.bA = mk(bw, bh, HF, false);
+  R.rt.bA2 = mk(bw, bh, HF, false);
+  R.rt.bB = mk(cw, ch, HF, false);
+  R.rt.bB2 = mk(cw, ch, HF, false);
+  R.rt.final = mk(iw, ih, THREE.UnsignedByteType, false);
   const hud = document.getElementById('hud') as HTMLCanvasElement;
   hud.width = dw;
   hud.height = dh;
@@ -287,62 +253,77 @@ export function renderFrame(): void {
   u.uAO.value.y = 0.85 / R.px;
   u.uWind.value.set(SH.uTime.value * 0.05, SH.uTime.value * 0.021);
   fsPass(M.atmo, T.atmo);
-  u = M.dof.uniforms;
-  u.tColor.value = T.atmo.texture;
-  u.tDepth.value = T.scene.depthTexture;
-  u.uPx.value.copy(px);
-  const zr = cam.far - cam.near;
-  const dsc = R.dofScale || 1;
-  u.uDof.value.set(
-    (R.focusZ - cam.near) / zr,
-    (3.2 * dsc) / zr,
-    (11.5 * dsc) / zr,
-    HASH.nodof || R.lite ? 0.6 : Math.max(2, Math.min(R.ih, R.iw * 1.6) * 0.0145)
-  );
-  const nd = R.dofD || 20;
-  u.uNear.value.set(
-    Math.max(4 * dsc, 0.55 * nd) / zr,
-    Math.max(6, nd) / zr,
-    0.6,
-    R.opt ? 0.25 : -1
-  );
-  fsPass(M.dof, T.dof);
-  u = M.bright.uniforms;
-  u.tColor.value = T.dof.texture;
-  u.uPx.value.copy(px);
-  fsPass(M.bright, T.bA);
-  u = M.blur.uniforms;
-  u.tColor.value = T.bA.texture;
-  u.uDir.value.set(1 / T.bA.width, 0);
-  fsPass(M.blur, T.bA2);
-  u.tColor.value = T.bA2.texture;
-  u.uDir.value.set(0, 1 / T.bA.height);
-  fsPass(M.blur, T.bA);
-  u.tColor.value = T.bA.texture;
-  u.uDir.value.set(1 / T.bB.width, 0);
-  fsPass(M.blur, T.bB2);
-  u.tColor.value = T.bB2.texture;
-  u.uDir.value.set(0, 1 / T.bB.height);
-  fsPass(M.blur, T.bB);
-  u.tColor.value = T.bB.texture;
-  u.uDir.value.set(1.6 / T.bB.width, 0);
-  fsPass(M.blur, T.bB2);
-  u.tColor.value = T.bB2.texture;
-  u.uDir.value.set(0, 1.6 / T.bB.height);
-  fsPass(M.blur, T.bB);
+
+  const skipDof = !!(HASH.nodof || !R.tiltShift);
+  let mainTex = T.atmo.texture;
+  if (!skipDof) {
+    u = M.dof.uniforms;
+    u.tColor.value = T.atmo.texture;
+    u.tDepth.value = T.scene.depthTexture;
+    u.uPx.value.copy(px);
+    const zr = cam.far - cam.near;
+    const dsc = R.dofScale || 1;
+    u.uDof.value.set(
+      (R.focusZ - cam.near) / zr,
+      (3.4 * dsc) / zr,
+      (12.5 * dsc) / zr,
+      Math.max(1.5, Math.min(R.ih, R.iw * 1.6) * 0.0085)
+    );
+    const nd = R.dofD || 20;
+    u.uNear.value.set(
+      Math.max(4 * dsc, 0.55 * nd) / zr,
+      Math.max(6, nd) / zr,
+      0.5,
+      R.opt ? 0.25 : -1
+    );
+    fsPass(M.dof, T.dof);
+    mainTex = T.dof.texture;
+  }
+
+  if (R.bloom) {
+    u = M.bright.uniforms;
+    u.tColor.value = mainTex;
+    u.uPx.value.copy(px);
+    fsPass(M.bright, T.bA);
+    u = M.blur.uniforms;
+    u.tColor.value = T.bA.texture;
+    u.uDir.value.set(1 / T.bA.width, 0);
+    fsPass(M.blur, T.bA2);
+    u.tColor.value = T.bA2.texture;
+    u.uDir.value.set(0, 1 / T.bA.height);
+    fsPass(M.blur, T.bA);
+    u.tColor.value = T.bA.texture;
+    u.uDir.value.set(1 / T.bB.width, 0);
+    fsPass(M.blur, T.bB2);
+    u.tColor.value = T.bB2.texture;
+    u.uDir.value.set(0, 1 / T.bB.height);
+    fsPass(M.blur, T.bB);
+    u.tColor.value = T.bB.texture;
+    u.uDir.value.set(1.6 / T.bB.width, 0);
+    fsPass(M.blur, T.bB2);
+    u.tColor.value = T.bB2.texture;
+    u.uDir.value.set(0, 1.6 / T.bB.height);
+    fsPass(M.blur, T.bB);
+  }
   u = M.comp.uniforms;
-  u.tColor.value = T.dof.texture;
+  u.tColor.value = mainTex;
   u.tBloomA.value = T.bA.texture;
   u.tBloomB.value = T.bB.texture;
   u.uGrade.value.x = R.exposure;
   u.uGrade.value.w = R.fade;
-  u.uRes.value.set(R.iw, R.ih);
-  u.uPixelMode.value = R.pixelMode ? 1 : 0;
+  const savedBx = u.uBloom.value.x;
+  const savedBy = u.uBloom.value.y;
+  if (!R.bloom) {
+    u.uBloom.value.x = 0;
+    u.uBloom.value.y = 0;
+  }
   fsPass(M.comp, T.final);
+  if (!R.bloom) {
+    u.uBloom.value.x = savedBx;
+    u.uBloom.value.y = savedBy;
+  }
   u = M.up.uniforms;
   u.tColor.value = T.final.texture;
   u.uTex.value.set(R.iw, R.ih);
-  u.uOut.value.set(R.dw, R.dh);
-  u.uSeed.value = ((SH.uTime.value * 60) % 1000) * 7.13;
   fsPass(M.up, null);
 }

@@ -16,7 +16,56 @@ export interface Rng {
 
 export type BiomeKey = 'ashen' | 'frost' | 'fen' | 'ember' | 'dunes';
 export type TowerKind = 'archer' | 'bombard' | 'spire' | 'guard';
-export type GamePhase = 'play' | 'clear' | 'defeat' | 'crumble' | 'rise';
+export type TowerBranch = 'ranger' | 'musketeer' | 'paladin' | 'barbarian' | 'arcane' | 'sorcerer' | 'bertha' | 'tesla';
+export type UpgradeCategory = 'archer' | 'barracks' | 'mage' | 'artillery' | 'meteor' | 'hero';
+export type GameMode = 'campaign' | 'endless';
+export type DamageType = 'physical' | 'magic' | 'true';
+export type SpellId = 'meteor' | 'reinforce';
+
+export interface FloatText {
+  x: number;
+  y: number;
+  z: number;
+  text: string;
+  color: string;
+  t: number;
+  dur: number;
+  scale?: number;
+}
+
+export interface FallingMeteor {
+  x: number;
+  y: number;
+  z: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  t: number;
+  dur: number;
+  r: number;
+  dmg: number;
+}
+
+export interface BurnZone {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  t: number;
+  dps: number;
+  tick: number;
+}
+
+export interface SpellSlot {
+  id: SpellId;
+  cd: number;
+  maxCd: number;
+  active: number;
+}
+export type GamePhase = 'play' | 'clear' | 'defeat' | 'victory' | 'crumble' | 'rise';
 export type TreeKind = 'tree' | 'pine' | 'willow' | 'charred' | 'palm';
 
 export interface WeatherConfig {
@@ -349,7 +398,13 @@ export interface TowerEntity {
   men: Footman[];
   stun?: number;
   range: number;
+  rallyX: number;
+  rallyZ: number;
+  rallyS: number;
+  branch?: TowerBranch | null;
   w: (l: Vec3Tuple, out: { x?: number; y?: number; z?: number }) => { x: number; y: number; z: number };
+  setRally?: (x: number, z: number) => void;
+  specialize?: (branch: TowerBranch) => boolean;
   upgrade: () => boolean;
   sell: () => void;
   update: (dt: number) => void;
@@ -376,6 +431,8 @@ export interface MonsterDef {
   hop?: Vec2Tuple;
   split?: [string, number];
   armor?: number;
+  physArmor: number;
+  magicRes: number;
   fly?: boolean;
   alt?: Vec2Tuple;
   flap?: number;
@@ -415,6 +472,11 @@ export interface Monster {
   spdMul: number;
   slowT: number;
   slowF: number;
+  shredT: number;
+  shredF: number;
+  poisonT: number;
+  poisonDps: number;
+  rootT: number;
   flash: number;
   flinch: number;
   atk: number;
@@ -488,8 +550,9 @@ export interface Monster {
 
 export interface Footman {
   isMan: true;
-  tower: TowerEntity;
+  tower: TowerEntity | null;
   slot: number;
+  rallyS?: number;
   x: number;
   y: number;
   z: number;
@@ -533,6 +596,9 @@ export interface Footman {
   wScale?: number;
   age: number;
   foes: number;
+  hitAt?: number;
+  tempLife?: number;
+  isReinforce?: boolean;
   _ls?: number;
 }
 
@@ -555,6 +621,10 @@ export interface ArrowProjectile {
   dy: number;
   dz: number;
   arc: number;
+  dmgType?: DamageType;
+  pierce?: number;
+  shred?: number;
+  crit?: boolean;
   alive: boolean;
   lI: number;
   lCol: number;
@@ -583,6 +653,14 @@ export interface ShellProjectile {
   z: number;
   sm: number;
   arc: number;
+  dmgType?: DamageType;
+  pierce?: number;
+  shred?: number;
+}
+
+export interface WavePreviewItem {
+  type: string;
+  count: number;
 }
 
 export interface StuckArrow {
@@ -595,6 +673,59 @@ export interface StuckArrow {
   life: number;
 }
 
+export interface HeroState {
+  isHero: true;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  ph: number;
+  mv: number;
+  atk: number;
+  flinch: number;
+  flash: number;
+  hp: number;
+  maxHp: number;
+  dmg: number;
+  armor: number;
+  lvl: number;
+  xp: number;
+  nextXp: number;
+  rad: number;
+  scale: number;
+  alive: boolean;
+  dead: boolean;
+  respawnT: number;
+  skillCd: number;
+  skillMaxCd: number;
+  hitAt: number;
+  rallyX: number;
+  rallyZ: number;
+  rallyS: number;
+  target: Monster | null;
+  struck: boolean;
+  cd: number;
+  torch: boolean;
+  flame: FlameInstance | null;
+  weapon: unknown;
+  shield: unknown;
+  wScale: number;
+  lI: number;
+  lx: number;
+  ly: number;
+  lz: number;
+  lseed: number;
+  foes: number;
+  onRoad: boolean;
+  s: number;
+  lat: number;
+  vf: number;
+  helm?: boolean;
+  plate?: boolean;
+  crown?: boolean;
+  tint?: ColorTuple | null;
+}
+
 export interface HealthBar {
   x: number;
   y: number;
@@ -602,7 +733,10 @@ export interface HealthBar {
   f: number;
   boss: boolean;
   man: boolean;
+  hero?: boolean;
   monsterType?: string | null;
+  physArmor?: number;
+  magicRes?: number;
 }
 
 export interface WaveQueueEntry {
@@ -661,6 +795,20 @@ export interface GameState {
   boardIndex: number;
   advance?: boolean;
   padCov?: number | null;
+  nextQueue: WaveQueueEntry[];
+  floats: FloatText[];
+  spells: Record<SpellId, SpellSlot>;
+  meteors: FallingMeteor[];
+  burnZones: BurnZone[];
+  selectedMonster: Monster | null;
+  mode: GameMode;
+  stageIdx: number;
+  stageWaves: number;
+  stageStars: number[];
+  upgrades: Record<UpgradeCategory, number>;
+  endlessUnlocked: boolean;
+  hero: HeroState | null;
+  victoryStars: number;
 }
 
 export interface CameraState {
@@ -681,6 +829,7 @@ export interface CameraState {
   mzoom: number;
   base: number;
   aspect: number;
+  autoFollow: boolean;
   za: { to: number; px: number; py: number; rate?: number } | null;
 }
 
@@ -694,13 +843,16 @@ export interface RendererState {
   dpr: number;
   iw: number;
   ih: number;
-  maxIH: number;
-  maxPix: number;
   quality: number;
+  maxW: number;
+  tiltShift: boolean;
+  bloom: boolean;
+  manualQuality: boolean;
   cssW: number;
   cssH: number;
   safe: [number, number, number, number];
   lite: number;
+  mobile: boolean;
   opt: boolean;
   viewH: number;
   viewW: number;
@@ -711,14 +863,11 @@ export interface RendererState {
   px: number;
   frameDt: number;
   fpsText: string;
-  sub: THREE.Vector2;
-  ditherOfs: THREE.Vector2;
   focusZ: number;
   dofScale: number;
   dofD: number;
   fade: number;
   exposure: number;
-  pixelMode: boolean;
   rt: Record<string, THREE.WebGLRenderTarget>;
   mats: Record<string, THREE.ShaderMaterial>;
   fsScene: THREE.Scene;
@@ -737,7 +886,7 @@ export interface CinderwatchDebugApi {
   LT: unknown;
   FX: unknown;
   AI: unknown;
-  PX: unknown;
+  UIX: unknown;
   MON: Record<string, MonsterDef>;
   MAT: Record<string, THREE.Material>;
   lock?: [number, number, number?];
@@ -748,6 +897,12 @@ export interface CinderwatchDebugApi {
   tick: (dt: number, render?: boolean) => void;
   bench: (n?: number) => number;
   build: (i: number, kind: TowerKind, lvl?: number) => string | undefined;
+  actions?: Record<string, unknown>;
+  balance?: {
+    DATA: unknown;
+    patchBalance: (patch: unknown) => unknown;
+    resetBalance: () => unknown;
+  };
 }
 
 declare global {

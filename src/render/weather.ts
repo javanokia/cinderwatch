@@ -90,3 +90,10 @@ export function setWeather(w: WeatherConfig, instant: boolean): void {
   WX.fade = instant ? 1 : 0;
   u.uFade.value = WX.fade;
 }
+
+export function setWeatherDensity(count: number): void {
+  if (!WX.mesh) return;
+  const n = Math.max(0, Math.min(2600, Math.round(count)));
+  (WX.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = n;
+  WX.mesh.visible = n > 0;
+}

@@ -11,16 +11,16 @@ void main(){
     float w = mix(0.66, 0.02, pow(y, 0.85));
     float body = 1.0 - smoothstep(w * 0.35, w, abs(x));
     float d = body * (1.08 - y) + (n1 * 0.62 + n2 * 0.38 - 0.5) * (0.28 + 0.6 * y) - smoothstep(0.0, 0.07, 0.07 - y) * 0.6;
-    a = smoothstep(0.1, 0.16, d);
-    col *= mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.56, 0.1), smoothstep(0.26, 0.3, d));
-    col = mix(col, vCol.rgb * vec3(1.0, 0.86, 0.42), smoothstep(0.46, 0.52, d));
-    col = mix(col, vCol.rgb * vec3(1.15, 1.05, 0.8), smoothstep(0.7, 0.78, d));
+    a = smoothstep(0.08, 0.22, d);
+    col *= mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.56, 0.1), smoothstep(0.22, 0.38, d));
+    col = mix(col, vCol.rgb * vec3(1.0, 0.86, 0.42), smoothstep(0.42, 0.58, d));
+    col = mix(col, vCol.rgb * vec3(1.15, 1.05, 0.8), smoothstep(0.66, 0.82, d));
   }
   else if (type == 2) { a = pow(max(0.0, 1.0 - r), 2.4); }
   else if (type == 3) {
     float n = noise(p * 2.4 + seed * 13.0 + vec2(0.0, -age * 1.6)) * 0.6 + noise(p * 5.2 - seed * 7.0) * 0.4;
     float d = (1.0 - r) + (n - 0.5) * 0.95 - age * 0.95;
-    a = smoothstep(0.02, 0.1, d);
+    a = smoothstep(0.02, 0.16, d);
     vec3 hot = mix(vec3(0.9, 0.2, 0.03), vec3(1.0, 0.62, 0.16), smoothstep(0.16, 0.24, d));
     hot = mix(hot, vec3(1.1, 0.95, 0.7), smoothstep(0.42, 0.52, d));
     col *= hot * (1.0 - age * 0.55);

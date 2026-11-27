@@ -1,0 +1,36 @@
+{
+  "meteor": {
+    "cd": 26,
+    "minCd": 12,
+    "r": 4.5,
+    "dmg": 155,
+    "burnDur": 4.0,
+    "burnDps": 22,
+    "burnTick": 0.4,
+    "burnRadiusMul": 0.78,
+    "count": 3,
+    "subRadiusMul": 0.85,
+    "subDmgMul": 0.72,
+    "waveScalePerWave": 0.04,
+    "waveScaleCap": 0.4,
+    "falloffSlope": 0.55,
+    "falloffMin": 0.45,
+    "shred": 0.2,
+    "critFalloffThreshold": 0.85,
+    "key": "Q"
+  },
+  "reinforce": {
+    "cd": 14,
+    "r": 2.2,
+    "dmg": 0,
+    "burnDur": 0,
+    "burnDps": 0,
+    "count": 2,
+    "tempLife": 18,
+    "baseHp": 85,
+    "hpPerWave": 8,
+    "baseDmg": 14,
+    "dmgPerWave": 1.4,
+    "key": "E"
+  }
+}

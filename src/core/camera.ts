@@ -24,6 +24,7 @@ export const CAM: CameraState = {
   mzoom: 1,
   base: 27,
   aspect: 1.6,
+  autoFollow: true,
   za: null,
 };
 
@@ -52,17 +53,6 @@ export function applyCamera(): void {
     .set(CAM.x, CAM.y, CAM.z)
     .addScaledVector(_cr, FX.shakeX)
     .addScaledVector(_cu, FX.shakeY - R.shiftY + ((R.hudTop || 0) / R.dh) * vh * 0.5);
-  if (R.pixelMode) {
-    const u = _ct.dot(_cr);
-    const v = _ct.dot(_cu);
-    const us = Math.round(u / R.px) * R.px;
-    const vs = Math.round(v / R.px) * R.px;
-    R.sub.set((u - us) / R.px, (v - vs) / R.px);
-    R.ditherOfs.set(((Math.round(us / R.px) % 8) + 8) % 8, ((Math.round(vs / R.px) % 8) + 8) % 8);
-    _ct.addScaledVector(_cr, us - u).addScaledVector(_cu, vs - v);
-  } else {
-    R.sub.set(0, 0);
-  }
   cam.left = (-vh * aspect) / 2;
   cam.right = (vh * aspect) / 2;
   cam.top = vh / 2;
@@ -115,9 +105,10 @@ export function updateCamera(dt: number): void {
     tz *= lim / l;
   }
   const away = G.phase === 'clear' || G.phase === 'crumble' || G.phase === 'rise';
-  if (away) {
+  if (away || !CAM.autoFollow) {
     tx = 0;
     tz = 0;
+    boss = false;
   }
   CAM.fx = damp(CAM.fx, tx, 0.9, dt);
   CAM.fz = damp(CAM.fz, tz, 0.9, dt);

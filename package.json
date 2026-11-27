@@ -16,6 +16,8 @@
     "format": "prettier --write \"src/**/*.{ts,css,html}\" \"tests/**/*.ts\"",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "node tools/logic-e2e.js",
+    "docs:gdd": "node tools/gen-gdd-numerics.js",
     "toy:doctor": "python3 /Volumes/M1/ThreeJSTest/.agent/skills/toy/scripts/toy_doctor.py dist --poster media/toy-poster.jpg --slug cinderwatch --json"
   },
   "dependencies": {

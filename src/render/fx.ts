@@ -57,7 +57,7 @@ export const LT = {
   env: [] as THREE.PointLight[],
   envSrc: [] as EnvLightSource[],
   envK: 0,
-  beaconBase: 1500,
+  beaconBase: 420,
   beaconMul: 1,
   beaconLevel: 1,
   bp: new THREE.Vector3(),
@@ -102,7 +102,7 @@ export function initLights(): void {
   S.add(b);
   for (let i = 0; i < 3; i++) {
     const s = new THREE.SpotLight(0xff9646, 0, 17, 1.12, 0.85, 2);
-    s.castShadow = true;
+    s.castShadow = !R.mobile;
     s.shadow.mapSize.set(1024 * sm, 1024 * sm);
     s.shadow.camera.near = 0.4;
     s.shadow.camera.far = 18;
@@ -161,6 +161,7 @@ export function lightFlash(
   range = 24
 ): void {
   let best = LT.flashes[0];
+  if (!best) return;
   for (const f of LT.flashes) {
     if (f.t >= 1) {
       best = f;
@@ -175,6 +176,31 @@ export function lightFlash(
   best.t = 0;
   best.dur = dur;
   best.l.intensity = intensity;
+}
+
+export function applyLightQuality(cfg: {
+  moonShadow: number;
+  beaconShadow: number;
+  spotShadows: boolean;
+}): void {
+  if (LT.moon && (LT.moon.shadow.mapSize.x !== cfg.moonShadow || LT.moon.shadow.mapSize.y !== cfg.moonShadow)) {
+    LT.moon.shadow.mapSize.set(cfg.moonShadow, cfg.moonShadow);
+    if (LT.moon.shadow.map) {
+      LT.moon.shadow.map.dispose();
+      LT.moon.shadow.map = null;
+    }
+  }
+  if (LT.beacon && (LT.beacon.shadow.mapSize.x !== cfg.beaconShadow || LT.beacon.shadow.mapSize.y !== cfg.beaconShadow)) {
+    LT.beacon.shadow.mapSize.set(cfg.beaconShadow, cfg.beaconShadow);
+    if (LT.beacon.shadow.map) {
+      LT.beacon.shadow.map.dispose();
+      LT.beacon.shadow.map = null;
+    }
+  }
+  for (const slot of LT.spots) {
+    slot.l.castShadow = cfg.spotShadows;
+  }
+  LT.shadowsAt = -1;
 }
 
 export function updateLights(dt: number, t: number, focusX: number, focusZ: number): void {

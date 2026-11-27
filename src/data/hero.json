@@ -1,0 +1,33 @@
+{
+  "baseHp": 240,
+  "baseDmg": 24,
+  "armor": 0.38,
+  "maxLevel": 10,
+  "baseNextXp": 120,
+  "xpGrowth": 1.38,
+  "hpPerLevel": 38,
+  "dmgPerLevel": 4,
+  "moveSpeed": 3.6,
+  "baseRespawn": 16,
+  "minRespawn": 6,
+  "healDelay": 3.0,
+  "healRate": 0.12,
+  "aggroRadiusSq": 10.25,
+  "leashRadiusSq": 13.5,
+  "atkDur": 0.52,
+  "atkCdMin": 0.26,
+  "atkCdMax": 0.42,
+  "skill": {
+    "initialCd": 2.5,
+    "maxCd": 11,
+    "radiusSq": 7.8,
+    "dmgMul": 2.15,
+    "xpGain": 14
+  },
+  "xp": {
+    "onHit": 4,
+    "onBossKill": 120,
+    "minKillXp": 8,
+    "bountyXpMul": 2
+  }
+}

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { C, HPI, TAU, clamp, h2, lerp, makeRng, pfbm, smooth, vnoise } from '@/core/util';
+import { C, HPI, TAU, clamp, lerp, makeRng, smooth, vnoise } from '@/core/util';
 import type { ColorTuple, Rng, Vec3Tuple } from '@/core/types';
 
 export const L_DIRT = 0;
@@ -14,268 +14,6 @@ export const L_PLAIN = 8;
 export const L_BONE = 9;
 export const L_THATCH = 10;
 export const TEX_LAYERS = 11;
-export const TEX_N = 64;
-
-export function pnoise2(x: number, y: number, perX: number, perY: number, s = 0): number {
-  const xi = Math.floor(x);
-  const yi = Math.floor(y);
-  const xf = x - xi;
-  const yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf);
-  const v = yf * yf * (3 - 2 * yf);
-  const mx = (k: number) => ((k % perX) + perX) % perX;
-  const my = (k: number) => ((k % perY) + perY) % perY;
-  const a = h2(mx(xi), my(yi), s);
-  const b = h2(mx(xi + 1), my(yi), s);
-  const c = h2(mx(xi), my(yi + 1), s);
-  const d = h2(mx(xi + 1), my(yi + 1), s);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-
-export function makeDetailTextures(): {
-  albedo: THREE.DataArrayTexture;
-  height: THREE.DataArrayTexture;
-} {
-  const N = TEX_N;
-  const data = new Uint8Array(N * N * 4 * TEX_LAYERS);
-  const put = (layer: number, x: number, y: number, r: number, g: number, b: number, h: number) => {
-    const i = ((layer * N + y) * N + x) * 4;
-    data[i] = clamp(r * 127.5, 0, 255);
-    data[i + 1] = clamp(g * 127.5, 0, 255);
-    data[i + 2] = clamp(b * 127.5, 0, 255);
-    data[i + 3] = clamp(h * 255, 0, 255);
-  };
-  const CG = 8;
-  const CS = N / CG;
-  const sites: Array<[number, number, number, number]> = [];
-  for (let j = 0; j < CG; j++) {
-    for (let i = 0; i < CG; i++) {
-      sites.push([
-        (i + 0.2 + 0.6 * h2(i, j, 11)) * CS,
-        (j + 0.2 + 0.6 * h2(i, j, 12)) * CS,
-        h2(i, j, 13),
-        h2(i, j, 14),
-      ]);
-    }
-  }
-  for (let y = 0; y < N; y++) {
-    for (let x = 0; x < N; x++) {
-      {
-        const n = pfbm(x / 8, y / 8, 8, 1, 4);
-        const sp = h2(x, y, 3);
-        const n2 = pfbm(x / 16, y / 16, 4, 5, 2);
-        let m = 0.78 + 0.34 * n + (n2 - 0.5) * 0.2;
-        let h = 0.35 + 0.35 * n;
-        if (sp > 0.985) {
-          m += 0.14;
-          h += 0.4;
-        } else if (sp < 0.03) {
-          m -= 0.1;
-          h -= 0.12;
-        }
-        put(L_DIRT, x, y, m * 1.02, m, m * 0.97, h);
-      }
-      {
-        const n = pfbm(x / 8, y / 8, 8, 21, 4);
-        const n2 = pfbm(x / 16, y / 16, 4, 23, 3);
-        const n3 = pfbm(x / 16 + 9, y / 16 + 3, 4, 27, 3);
-        const crack = Math.abs(n2 - 0.5) < 0.022 || Math.abs(n3 - 0.52) < 0.016 ? 1 : 0;
-        const strata = Math.sin(((y + n2 * 26) * TAU) / 16) * 0.05;
-        const m = 0.74 + 0.42 * n + strata - crack * 0.34 + (h2(x, y, 29) - 0.5) * 0.08;
-        const h = 0.3 + 0.6 * n - crack * 0.4;
-        put(L_ROCK, x, y, m, m, m * 1.03, h);
-      }
-      {
-        const row = Math.floor(y / 8);
-        const ox = row & 1 ? 8 : 0;
-        const bx = Math.floor((x + ox) / 16);
-        const lx = (x + ox) % 16;
-        const ly = y % 8;
-        const id = h2(bx % 4, row, 31);
-        const id2 = h2(bx % 4, row, 32);
-        const mortar = ly === 0 || lx === 0;
-        const n = pnoise2(x / 2, y / 2, 32, 32, 33) - 0.5;
-        let m = 0.8 + 0.32 * id + n * 0.2;
-        let h = 0.66 + 0.2 * id2 + n * 0.15;
-        if (id2 > 0.86) {
-          m -= 0.12;
-          h -= 0.22;
-        }
-        if (ly === 1 || lx === 1) m += 0.09;
-        if (ly === 7 || lx === 15) m -= 0.1;
-        let r = m * (1 + (id - 0.5) * 0.06);
-        let g = m;
-        let b = m * (1 - (id - 0.5) * 0.08);
-        if (mortar) {
-          r = g = b = 0.46 + n * 0.1;
-          h = 0.12;
-        }
-        put(L_MASON, x, y, r, g, b, h);
-      }
-      {
-        const pl = Math.floor(x / 8);
-        const lx = x % 8;
-        const id = h2(pl, 0, 41);
-        const grain = pnoise2(x * 1.25, y / 7, 80, 9, 42 + pl);
-        const g2 = pnoise2(x * 2.5, y / 3, 160, 21, 44);
-        let m = 0.8 + 0.28 * id + (grain - 0.5) * 0.34 + (g2 - 0.5) * 0.12;
-        let h = 0.55 + grain * 0.25;
-        const joint = Math.floor(8 + id * 48);
-        if (lx === 0 || y === joint) {
-          m = 0.42;
-          h = 0.1;
-        } else if (lx === 1) m += 0.06;
-        else if (lx === 7) m -= 0.08;
-        if ((y === (joint + 3) % N || y === (joint + N - 3) % N) && (lx === 2 || lx === 6)) {
-          m = 0.38;
-          h = 0.8;
-        }
-        const knot = (lx - 4) * (lx - 4) + (y - ((joint + 29) % N)) * (y - ((joint + 29) % N));
-        if (knot < 5 && id > 0.5) m -= 0.2 * (1 - knot / 5);
-        put(L_WOOD, x, y, m * 1.03, m, m * 0.95, h);
-      }
-      {
-        let d1 = 1e9;
-        let d2 = 1e9;
-        let s1: [number, number, number, number] = sites[0];
-        for (const s of sites) {
-          let dx = Math.abs(x + 0.5 - s[0]);
-          let dy = Math.abs(y + 0.5 - s[1]);
-          if (dx > N / 2) dx = N - dx;
-          if (dy > N / 2) dy = N - dy;
-          const d = Math.sqrt(dx * dx * 0.85 + dy * dy * 1.15);
-          if (d < d1) {
-            d2 = d1;
-            d1 = d;
-            s1 = s;
-          } else if (d < d2) {
-            d2 = d;
-          }
-        }
-        const edge = d2 - d1;
-        const n = pnoise2(x / 2, y / 2, 32, 32, 51) - 0.5;
-        let m: number;
-        let h: number;
-        let r: number;
-        let g: number;
-        let b: number;
-        if (edge < 1.15) {
-          m = 0.36 + n * 0.1;
-          h = 0.04;
-          r = m * 1.04;
-          g = m;
-          b = m * 0.95;
-        } else {
-          const dome = smooth(1.15, 4.2, edge);
-          m = 0.7 + 0.42 * s1[2] + n * 0.16 + dome * 0.1;
-          h = 0.25 + 0.7 * dome + n * 0.1;
-          const warm = (s1[3] - 0.5) * 0.12;
-          r = m * (1 + warm);
-          g = m;
-          b = m * (1 - warm);
-          if (s1[2] > 0.9) {
-            r *= 0.8;
-            g *= 0.8;
-            b *= 0.82;
-            h *= 0.7;
-          }
-        }
-        put(L_COBBLE, x, y, r, g, b, h);
-      }
-      {
-        const st = pnoise2(x / 3, y * 1.5, 21, 96, 61) - 0.5;
-        const rust = pfbm(x / 16, y / 16, 4, 63, 3);
-        const pit = h2(x, y, 65);
-        const m = 0.92 + st * 0.22;
-        let r = m;
-        let g = m;
-        let b = m * 1.03;
-        let h = 0.5 + st * 0.12;
-        if (rust > 0.58) {
-          const k = smooth(0.58, 0.72, rust);
-          r = lerp(r, m * 1.05, k);
-          g = lerp(g, m * 0.74, k);
-          b = lerp(b, m * 0.55, k);
-          h -= 0.08 * k;
-        }
-        if (pit < 0.03) {
-          r *= 0.7;
-          g *= 0.7;
-          b *= 0.7;
-          h -= 0.2;
-        }
-        if ((x % 16 === 2 || x % 16 === 13) && (y % 16 === 2 || y % 16 === 13)) {
-          r *= 1.25;
-          g *= 1.25;
-          b *= 1.25;
-          h = 1;
-        }
-        put(L_METAL, x, y, r, g, b, h);
-      }
-      {
-        const row = Math.floor(y / 8);
-        const ox = row & 1 ? 4 : 0;
-        const bx = Math.floor((x + ox) / 8);
-        const lx = (x + ox) % 8;
-        const ly = y % 8;
-        const id = h2(bx % 8, row, 71);
-        const n = pnoise2(x / 2, y / 2, 32, 32, 73) - 0.5;
-        let m = 0.78 + 0.34 * id + n * 0.14;
-        let h = 0.3 + 0.55 * (ly / 7);
-        if (ly === 7) m += 0.1;
-        if (ly === 0) {
-          m -= 0.3;
-          h = 0.1;
-        }
-        if (lx === 0) {
-          m -= 0.2;
-          h -= 0.2;
-        }
-        put(L_SLATE, x, y, m * 0.98, m, m * 1.05, h);
-      }
-      {
-        const w = (x + y) & 1 ? 1.05 : 0.95;
-        const n = pfbm(x / 16, y / 16, 4, 81, 3);
-        const st = pfbm(x / 8 + 3, y / 8, 8, 83, 2);
-        let m = w * (0.84 + 0.3 * n);
-        if (st > 0.66) m *= 0.78;
-        put(L_CLOTH, x, y, m, m, m, 0.5 + (w - 1) * 0.8);
-      }
-      {
-        const n = pnoise2(x / 2, y / 2, 32, 32, 91) - 0.5;
-        put(L_PLAIN, x, y, 1 + n * 0.07, 1 + n * 0.07, 1 + n * 0.07, 0.5 + n * 0.1);
-      }
-      {
-        const st = pnoise2(x / 2, y / 6, 32, 11, 95) - 0.5;
-        const pit = h2(x, y, 97);
-        let m = 0.96 + st * 0.2;
-        if (pit < 0.04) m -= 0.22;
-        put(L_BONE, x, y, m * 1.02, m, m * 0.94, 0.5 + st * 0.25);
-      }
-      {
-        const st = pnoise2(x * 1.6, y / 5, 103, 13, 101);
-        const row = y % 16;
-        let m = 0.76 + 0.42 * st;
-        if (row === 0) m -= 0.3;
-        if (row === 1) m += 0.08;
-        put(L_THATCH, x, y, m * 1.04, m, m * 0.88, 0.3 + st * 0.5 + (row / 16) * 0.2);
-      }
-    }
-  }
-  const mk = (linear: boolean) => {
-    const t = new THREE.DataArrayTexture(data, N, N, TEX_LAYERS);
-    t.format = THREE.RGBAFormat;
-    t.type = THREE.UnsignedByteType;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.magFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.generateMipmaps = true;
-    t.colorSpace = THREE.NoColorSpace;
-    t.needsUpdate = true;
-    return t;
-  };
-  return { albedo: mk(false), height: mk(true) };
-}
 
 THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(
   'max( pow( lightDistance, decayExponent ), 0.01 )',
@@ -288,16 +26,16 @@ THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begi
 export const SH = {
   uTime: { value: 0 },
   uTexA: { value: null as THREE.DataArrayTexture | null },
-  uTexH: { value: null as THREE.DataArrayTexture | null },
-  uBump: { value: 0.055 },
-  uSky: { value: new THREE.Color(0.012, 0.022, 0.045) },
+  uTexN: { value: null as THREE.DataArrayTexture | null },
+  uBump: { value: 0.95 },
+  uSky: { value: new THREE.Color(0.18, 0.30, 0.48) },
   uWind: { value: 1 },
   uCover: { value: new THREE.Vector4(0, 0.55, 0.3, 0.5) },
   uCoverCol: { value: new THREE.Vector3(1, 1, 1) },
   uCoverP: { value: new THREE.Vector4(0.7, 0.6, 0.0, 0.0) },
   uWat: { value: new THREE.Vector4(0, 1, 1, 0) },
-  uWatA: { value: new THREE.Vector3(0.012, 0.02, 0.03) },
-  uWatB: { value: new THREE.Vector3(0.3, 0.4, 0.5) },
+  uWatA: { value: new THREE.Vector3(0.06, 0.20, 0.30) },
+  uWatB: { value: new THREE.Vector3(0.45, 0.68, 0.80) },
 };
 
 export function litMaterial(
@@ -310,11 +48,11 @@ export function litMaterial(
   const inst = kind === 'inst';
   const water = kind === 'water';
   const world = !inst && !water;
-  mat.customProgramCacheKey = () => 'cw-' + kind;
+  mat.customProgramCacheKey = () => 'cw-hd-' + kind;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = SH.uTime;
     sh.uniforms.uTexA = SH.uTexA;
-    sh.uniforms.uTexH = SH.uTexH;
+    sh.uniforms.uTexN = SH.uTexN;
     sh.uniforms.uBump = SH.uBump;
     sh.uniforms.uSky = SH.uSky;
     sh.uniforms.uWind = SH.uWind;
@@ -357,7 +95,7 @@ ${
         '#include <common>',
         `#include <common>
 precision highp sampler2DArray;
-uniform sampler2DArray uTexA; uniform sampler2DArray uTexH; uniform float uBump; uniform float uTime; uniform vec3 uSky;
+uniform sampler2DArray uTexA; uniform sampler2DArray uTexN; uniform float uBump; uniform float uTime; uniform vec3 uSky;
 uniform vec4 uCover; uniform vec3 uCoverCol; uniform vec4 uCoverP; uniform vec4 uWat; uniform vec3 uWatA; uniform vec3 uWatB;
 varying vec4 vSurf; varying vec2 vTuv;
 ${world ? 'varying vec3 vWpos;' : ''}
@@ -368,6 +106,18 @@ vec3 cwBump(vec3 P, vec3 N, float dBx, float dBy, float sc) {
   float det = dot(dPdx, R1);
   vec3 grad = sign(det) * (dBx * R1 + dBy * R2);
   return normalize(abs(det) * N - sc * grad);
+}
+vec3 cwPerturbNormal(vec3 eye_pos, vec3 surf_norm, vec2 uv, vec2 nXY, float sc) {
+  vec3 q0 = dFdx(eye_pos), q1 = dFdy(eye_pos);
+  vec2 st0 = dFdx(uv), st1 = dFdy(uv);
+  float det = st0.x * st1.y - st1.x * st0.y;
+  if (abs(det) < 1e-8) return surf_norm;
+  vec3 S = normalize((q0 * st1.y - q1 * st0.y) * sign(det));
+  vec3 T = normalize((-q0 * st1.x + q1 * st0.x) * sign(det));
+  vec3 N = normalize(surf_norm);
+  vec3 mapN = vec3((nXY * 2.0 - 1.0) * sc, 1.0);
+  mapN.z = sqrt(max(0.05, 1.0 - clamp(dot(mapN.xy, mapN.xy), 0.0, 0.95)));
+  return normalize(mat3(S, T, N) * mapN);
 }
 float cwH(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float cwN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -385,7 +135,7 @@ float cwRipple(vec2 p, float t, float flow) {
 float cwL = floor(vSurf.x + 0.5);
 ${
   water
-    ? `vec4 cwT = vec4(0.5);
+    ? `vec4 cwT = vec4(0.5); vec4 cwN0 = vec4(0.5, 0.5, 1.0, 0.0);
 float wMask = 0.0, wHeat = 0.0, wFlow = uTime * uWat.y;
 float wn1 = cwN(vTuv * vec2(1.6, 0.8) + 3.0), wn2 = cwN(vTuv * vec2(5.0, 2.6) + 11.0);
 diffuseColor.rgb = uWatA;
@@ -405,13 +155,15 @@ if (uWat.x > 0.5 && uWat.x < 1.5) {
   wMask = smoothstep(0.56, 0.68, wn1 * 0.55 + wn2 * 0.45 + 0.12 * (1.0 - min(vSurf.z, 1.0))) * step(0.01, vSurf.z);
   diffuseColor.rgb = mix(uWatA, uWatB * (0.75 + 0.5 * wn2), wMask);
 }`
-    : 'vec4 cwT = texture(uTexA, vec3(vTuv, cwL)); diffuseColor.rgb *= cwT.rgb * 2.0;'
+    : `vec4 cwT = texture(uTexA, vec3(vTuv, cwL));
+vec4 cwN0 = texture(uTexN, vec3(vTuv, cwL));
+diffuseColor.rgb *= cwT.rgb * 2.0 * mix(0.76, 1.06, cwN0.b);`
 }`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-roughnessFactor = clamp(vSurf.y * (1.15 - 0.3 * cwT.a), 0.045, 1.0);
+roughnessFactor = clamp(vSurf.y * mix(0.68, 1.24, cwT.a), 0.06, 1.0);
 ${
   water
     ? `if (uWat.x > 0.5 && uWat.x < 1.5) roughnessFactor = mix(0.09, 0.62, wMask);
@@ -419,6 +171,11 @@ else if (uWat.x > 1.5 && uWat.x < 2.5) roughnessFactor = mix(0.55, 0.96, wMask);
 else if (uWat.x > 2.5) roughnessFactor = mix(roughnessFactor, 0.9, wMask);`
     : ''
 }`
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+${water ? '' : 'metalnessFactor = clamp(metalnessFactor + cwN0.a * 0.72, 0.0, 0.88);'}`
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -429,12 +186,8 @@ ${
   float h0 = cwRipple(vTuv, wFlow, vSurf.z) + wMask * uWat.w;
   normal = cwBump(-vViewPosition, normal, dFdx(h0), dFdy(h0), (0.03 + 0.11 * min(vSurf.z, 1.0)) * uWat.z);
 }`
-    : `float cwH0 = texture(uTexH, vec3(vTuv, cwL)).a;
-{
-  vec2 cdx = dFdx(vTuv), cdy = dFdy(vTuv);
-  float hx = texture(uTexH, vec3(vTuv + cdx, cwL)).a - cwH0;
-  float hy = texture(uTexH, vec3(vTuv + cdy, cwL)).a - cwH0;
-  normal = cwBump(-vViewPosition, normal, hx, hy, uBump);
+    : `{
+  normal = cwPerturbNormal(-vViewPosition, normal, vTuv, cwN0.rg, uBump);
 }
 ${
   world
@@ -442,7 +195,7 @@ ${
   vec3 wn = inverseTransformDirection(normal, viewMatrix);
   float n1 = cwN(vWpos.xz * 0.8 + 17.0), n2 = cwN(vWpos.xz * 3.4 + vWpos.y * 1.3), nn = n1 * 0.62 + n2 * 0.38;
   float cv = smoothstep(uCover.y, uCover.y + 0.2, wn.y + (nn - 0.5) * uCover.z);
-  if (cwL > 3.5 && cwL < 4.5) cv *= uCover.w * smoothstep(0.8, 0.25, cwH0 - (n1 - 0.5) * 0.9);
+  if (cwL > 3.5 && cwL < 4.5) cv *= uCover.w * smoothstep(0.85, 0.45, cwN0.b - (n1 - 0.5) * 0.55);
   cv *= uCover.x * (1.0 - clamp(vSurf.w * 40.0, 0.0, 1.0));
   diffuseColor.rgb = mix(diffuseColor.rgb, uCoverCol * (0.9 + 0.2 * n1), cv);
   roughnessFactor = mix(roughnessFactor, uCoverP.x, cv);
@@ -962,56 +715,56 @@ export class Soup {
 }
 
 export const COL: Record<string, ColorTuple> = {
-  stone: C(0x767b88),
-  stoneD: C(0x4c505c),
-  stoneL: C(0x9499a4),
-  basalt: C(0x30323c),
-  basaltL: C(0x454856),
-  earth: C(0x54473c),
-  earthD: C(0x352d27),
-  grass: C(0x55583f),
-  grassD: C(0x3f4231),
-  moss: C(0x48553a),
-  road: C(0x8a8176),
-  roadD: C(0x5e574e),
-  mud: C(0x43362b),
-  wood: C(0x7a5c40),
-  woodD: C(0x4e3a26),
-  woodL: C(0x9a7a54),
-  bark: C(0x3a3029),
-  rope: C(0x8a7754),
-  iron: C(0x3c4049),
-  ironL: C(0x646b78),
-  steel: C(0x8a93a2),
-  brass: C(0x9a7b3a),
-  bronze: C(0x7a5a34),
-  gold: C(0xe2aa3c),
-  bone: C(0xe0d7c0),
-  boneD: C(0xa39a84),
-  clothR: C(0x7c2c24),
-  clothB: C(0x2f4c6c),
-  clothD: C(0x2a2622),
-  clothT: C(0x8a8068),
-  slate: C(0x424a5a),
-  thatch: C(0x8a7646),
-  black: C(0x08090c),
-  ember: C(0xff7a2a),
+  stone: C(0x9ea5b2),
+  stoneD: C(0x6e7584),
+  stoneL: C(0xc2c8d4),
+  basalt: C(0x444854),
+  basaltL: C(0x5d6272),
+  earth: C(0x7c6248),
+  earthD: C(0x524030),
+  grass: C(0x5d8d40),
+  grassD: C(0x467030),
+  moss: C(0x52803a),
+  road: C(0xc4b59a),
+  roadD: C(0x9c8d74),
+  mud: C(0x66503c),
+  wood: C(0x9a734a),
+  woodD: C(0x664a2e),
+  woodL: C(0xba9062),
+  bark: C(0x4a382c),
+  rope: C(0xa68e66),
+  iron: C(0x4e5562),
+  ironL: C(0x7c8696),
+  steel: C(0xa4b0c2),
+  brass: C(0xba9244),
+  bronze: C(0x966e3c),
+  gold: C(0xf0b844),
+  bone: C(0xece4ce),
+  boneD: C(0xb4aa92),
+  clothR: C(0xb43830),
+  clothB: C(0x3664a8),
+  clothD: C(0x3a342e),
+  clothT: C(0xa69a7e),
+  slate: C(0x526074),
+  thatch: C(0xb89c52),
+  black: C(0x101318),
+  ember: C(0xff8432),
   crystal: C(0x7fc4ff),
-  tuftA: C(0x55583f),
-  tuftB: C(0x8a7646),
-  snow: C(0xdfe8f4),
+  tuftA: C(0x649242),
+  tuftB: C(0x9cb454),
+  snow: C(0xeaf2fc),
   ice: C(0x9fcfee),
-  leaf: C(0x33492c),
-  leafL: C(0x58703a),
-  sand: C(0xb9976a),
-  ash: C(0x4a4648),
-  slime: C(0x4a6a44),
-  slimeD: C(0x28402c),
-  rat: C(0x51453c),
-  ratD: C(0x372e28),
-  bat: C(0x2e2a36),
-  ogre: C(0x93a076),
-  ogreD: C(0x63704e),
-  leather: C(0x5a4030),
-  skin: C(0xb98a6a),
+  leaf: C(0x406c32),
+  leafL: C(0x689844),
+  sand: C(0xc9a774),
+  ash: C(0x625e62),
+  slime: C(0x568646),
+  slimeD: C(0x345434),
+  rat: C(0x66564a),
+  ratD: C(0x463a32),
+  bat: C(0x3c3648),
+  ogre: C(0x9aae7c),
+  ogreD: C(0x6e8056),
+  leather: C(0x6e4e3a),
+  skin: C(0xc69878),
 };

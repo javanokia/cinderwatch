@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Footman, Monster, MonsterDef, TowerEntity, Vec4Tuple } from '@/core/types';
+import type { DamageType, Footman, HeroState, Monster, MonsterDef, TowerEntity, Vec4Tuple } from '@/core/types';
 import { G } from '@/core/state';
 import { CAM } from '@/core/camera';
 import { PI, TAU, angDamp, clamp, damp, dist2, lerp, rnd, rr, sat, swapRemove } from '@/core/util';
@@ -9,37 +9,15 @@ import { ROAD_HALF, PATH_STEP } from '@/world/layout';
 import { pathAt, pathNear } from '@/world/terrain';
 import { KIT, RIGOUT, SPEC, addDebris, rigBat, rigHuman, rigRat, rigSlime, shatter } from '@/entities/rig';
 import { rigSpider, rigToad, rigWisp, rigWolf, rigWraith } from '@/entities/bestiary';
+import { getUpgradeBonuses } from '@/gameplay/campaign';
+import { damageHero, grantHeroXp } from '@/gameplay/hero';
 import { UI } from '@/ui/hud';
+import { DATA } from '@/data';
+import { computeDamage } from './formulas';
 
-export const MON: Record<string, MonsterDef> = {
-  skel: { hp: 34, spd: 1.35, rad: 0.27, mass: 1, bounty: 6, lives: 1, hitH: 0.75, top: 1.45, dmg: 6, atkT: 0.95, eye: [3.4, 0.9, 0.2], scale: 1, death: 'bones', blade: true },
-  rat: { hp: 13, spd: 2.65, rad: 0.2, mass: 0.45, bounty: 3, lives: 1, hitH: 0.2, top: 0.5, dmg: 3, atkT: 0.6, eye: [3.2, 0.4, 0.3], scale: 1, death: 'fur', cat: 'swarm' },
-  slime: { hp: 95, spd: 0.82, rad: 0.42, mass: 2.2, bounty: 9, lives: 1, hitH: 0.3, top: 0.75, dmg: 8, atkT: 1.2, eye: [1.8, 2.8, 0.4], scale: 1, death: 'goo', hop: [0.95, 2.35], split: ['slimelet', 2] },
-  slimelet: { hp: 30, spd: 1.2, rad: 0.26, mass: 0.9, bounty: 3, lives: 1, hitH: 0.2, top: 0.48, dmg: 4, atkT: 1.0, eye: [1.8, 2.8, 0.4], scale: 0.58, death: 'goo', hop: [1.25, 2.35], cat: 'swarm' },
-  knight: { hp: 118, spd: 1.0, rad: 0.3, mass: 2.2, bounty: 15, lives: 1, hitH: 0.8, top: 1.6, dmg: 11, atkT: 1.05, eye: [0.5, 1.7, 3.4], scale: 1.08, armor: 0.35, death: 'bones', blade: true, cat: 'armor', tint: [0.74, 0.78, 0.9] },
-  bat: { hp: 20, spd: 2.3, rad: 0.22, mass: 0.3, bounty: 6, lives: 1, hitH: 0, top: 0.35, dmg: 0, atkT: 1, eye: [3.2, 0.5, 0.3], scale: 1.25, fly: true, death: 'bat', cat: 'air', alt: [2.9, 3.8], flap: 21 },
-  ghoul: { hp: 40, spd: 1.85, rad: 0.27, mass: 0.9, bounty: 7, lives: 1, hitH: 0.5, top: 0.95, dmg: 9, atkT: 0.7, eye: [3.2, 2.8, 0.6], scale: 0.62, frenzy: 0.55, death: 'flesh', tint: [1.24, 1.03, 1.9] },
-  spider: { hp: 20, spd: 2.25, rad: 0.24, mass: 0.4, bounty: 3, lives: 1, hitH: 0.18, top: 0.45, dmg: 4, atkT: 0.6, eye: [3.4, 0.3, 0.2], scale: 1, slip: true, death: 'bug', cat: 'swarm', tint: [0.6, 0.55, 0.6] },
-  scarab: { hp: 9, spd: 2.5, rad: 0.15, mass: 0.2, bounty: 1, lives: 1, hitH: 0.1, top: 0.28, dmg: 2, atkT: 0.6, eye: [1.2, 3.0, 2.6], scale: 0.5, slip: true, death: 'bug', cat: 'swarm', tint: [1.5, 1.15, 0.45] },
-  wolf: { hp: 38, spd: 2.7, rad: 0.3, mass: 0.9, bounty: 7, lives: 1, hitH: 0.4, top: 0.85, dmg: 12, atkT: 0.7, eye: [3.4, 2.6, 0.3], scale: 1, death: 'fur', cat: 'swarm', tint: [0.8, 0.8, 0.9] },
-  bomber: { hp: 38, spd: 1.55, rad: 0.27, mass: 1, bounty: 8, lives: 2, hitH: 0.75, top: 1.55, dmg: 0, atkT: 1, eye: [3.6, 1.4, 0.2], scale: 1, explode: { r: 1.7, dmg: 46, men: 30 }, death: 'bones', tint: [0.95, 0.85, 0.75] },
-  wraith: { hp: 58, spd: 1.3, rad: 0.28, mass: 1, bounty: 11, lives: 1, hitH: 0.8, top: 1.5, dmg: 0, atkT: 1, eye: [0.8, 2.4, 3.6], scale: 1, ghost: [1.7, 3.0], death: 'ghost' },
-  toad: { hp: 78, spd: 1.0, rad: 0.38, mass: 1.8, bounty: 9, lives: 1, hitH: 0.3, top: 0.75, dmg: 9, atkT: 1.0, eye: [3.0, 2.4, 0.3], scale: 1, hop: [1.2, 2.5], death: 'flesh' },
-  wisp: { hp: 10, spd: 3.0, rad: 0.14, mass: 0.1, bounty: 2, lives: 1, hitH: 0, top: 0.3, dmg: 0, atkT: 1, eye: [1, 1, 1], scale: 1, fly: true, death: 'wisp', cat: 'air', alt: [1.3, 2.3], flap: 6, glow: 8 },
-  drummer: { hp: 92, spd: 1.15, rad: 0.3, mass: 1.6, bounty: 14, lives: 1, hitH: 0.8, top: 2.35, dmg: 6, atkT: 1, eye: [3.6, 0.6, 0.2], scale: 1.05, aura: [3.4, 0.3], death: 'bones' },
-  gargoyle: { hp: 90, spd: 1.6, rad: 0.32, mass: 1.2, bounty: 13, lives: 1, hitH: 0, top: 0.6, dmg: 0, atkT: 1, eye: [3.6, 1.2, 0.2], scale: 1.15, fly: true, armor: 0.5, death: 'rock', cat: 'air', alt: [2.4, 3.1], flap: 9 },
-  necro: { hp: 105, spd: 0.85, rad: 0.3, mass: 1.6, bounty: 18, lives: 1, hitH: 0.8, top: 1.8, dmg: 5, atkT: 1.2, eye: [0.6, 3.4, 1.0], scale: 1.08, summon: { type: 'skel', n: 2, every: 7.5, max: 3, hp: 0.6 }, death: 'bones', tint: [0.7, 0.74, 0.7] },
-  mummy: { hp: 135, spd: 0.9, rad: 0.3, mass: 2, bounty: 14, lives: 1, hitH: 0.8, top: 1.55, dmg: 12, atkT: 1.1, eye: [0.6, 3.0, 2.6], scale: 1.1, split: ['scarab', 3], death: 'bones', tint: [1.08, 0.95, 0.72] },
-  brute: { hp: 360, spd: 0.82, rad: 0.5, mass: 8, bounty: 30, lives: 2, hitH: 1.0, top: 1.95, dmg: 24, atkT: 1.4, eye: [3.4, 2.4, 0.4], scale: 1.5, regen: 0.035, death: 'flesh', cat: 'armor', tint: [0.83, 0.8, 2.0] },
-  golem: { hp: 470, spd: 0.62, rad: 0.5, mass: 9, bounty: 34, lives: 2, hitH: 1.1, top: 2.1, dmg: 26, atkT: 1.5, eye: [3.2, 2.6, 1.6], scale: 1.5, armor: 0.35, slowRes: 0.5, death: 'rock', cat: 'armor' },
-  brood: { hp: 230, spd: 0.92, rad: 0.55, mass: 5, bounty: 24, lives: 2, hitH: 0.45, top: 1.05, dmg: 14, atkT: 1.0, eye: [3.4, 0.3, 0.2], scale: 2.3, split: ['spider', 5], death: 'bug', tint: [0.7, 0.5, 0.6] },
-  giant: { hp: 1250, spd: 0.88, rad: 0.92, mass: 40, bounty: 200, lives: 5, hitH: 2.2, top: 4.0, dmg: 46, atkT: 1.7, eye: [5, 0.9, 0.2], scale: 2.7, boss: true, death: 'bones', blade: true, cat: 'armor' },
-  ogre: { hp: 1400, spd: 0.8, rad: 1.0, mass: 46, bounty: 200, lives: 5, hitH: 1.9, top: 3.4, dmg: 52, atkT: 1.8, eye: [4.5, 2.2, 0.3], scale: 2.6, boss: true, death: 'flesh', blade: true, cat: 'armor' },
-  jotun: { hp: 1150, spd: 0.8, rad: 1.0, mass: 46, bounty: 200, lives: 5, hitH: 1.9, top: 3.6, dmg: 52, atkT: 1.8, eye: [0.8, 2.4, 4], scale: 2.75, boss: true, stomp: { every: 10, r: 5.2, stun: 1.8 }, death: 'flesh', blade: true, cat: 'armor', tint: [1.0, 1.25, 3.4] },
-  queen: { hp: 1150, spd: 0.85, rad: 1.1, mass: 40, bounty: 200, lives: 5, hitH: 1.0, top: 2.0, dmg: 40, atkT: 1.5, eye: [3.8, 0.3, 0.9], scale: 4.2, boss: true, summon: { type: 'spider', n: 2, every: 8, max: 99, hp: 1 }, death: 'bug', cat: 'armor', tint: [0.85, 0.55, 1.0] },
-  colossus: { hp: 1250, spd: 0.7, rad: 1.05, mass: 60, bounty: 200, lives: 5, hitH: 2.2, top: 4.3, dmg: 60, atkT: 2.0, eye: [4, 1.6, 0.3], scale: 3.0, boss: true, armor: 0.85, slowRes: 0.3, enrage: [0.3, 1.25], death: 'rock', cat: 'armor', tint: [1.5, 0.5, 0.26] },
-  king: { hp: 1250, spd: 0.86, rad: 0.92, mass: 40, bounty: 200, lives: 5, hitH: 2.2, top: 4.2, dmg: 46, atkT: 1.7, eye: [0.6, 3.0, 2.6], scale: 2.7, boss: true, summon: { type: 'mummy', n: 1, every: 9, max: 99, hp: 0.7 }, death: 'bones', blade: true, cat: 'armor', tint: [1.2, 1.0, 0.55] },
-};
+export { computeDamage };
+
+export const MON: Record<string, MonsterDef> = DATA.monsters;
 
 const _tv = new THREE.Vector3();
 const _tq = new THREE.Quaternion();
@@ -83,6 +61,11 @@ export function spawnMonster(type: string, o: SpawnOptions = {}): Monster {
     spdMul: rr(0.93, 1.07) * (o.spdMul || 1),
     slowT: 0,
     slowF: 0,
+    shredT: 0,
+    shredF: 0,
+    poisonT: 0,
+    poisonDps: 0,
+    rootT: 0,
     flash: 0,
     flinch: 0,
     atk: -1,
@@ -174,40 +157,87 @@ export function removeMonster(m: Monster): void {
 
 export function slowMonster(m: Monster, f: number, t: number): void {
   if (m.def.boss) {
-    f *= 0.4;
-    t *= 0.6;
+    f *= DATA.combat.bossSlowFactorMul;
+    t *= DATA.combat.bossSlowDurMul;
   }
   if (m.def.slowRes) f *= 1 - m.def.slowRes;
   m.slowF = Math.max(m.slowF, f);
   m.slowT = Math.max(m.slowT, t);
 }
 
-export function hitMonster(m: Monster, dmg: number, kind: string, dx: number, dz: number, tower: TowerEntity | null): boolean {
+export interface HitDamageOptions {
+  dmgType?: DamageType;
+  pierce?: number;
+  shred?: number;
+  crit?: boolean;
+  silent?: boolean;
+}
+
+export function pushFloat(x: number, y: number, z: number, text: string, color: string, scale = 1): void {
+  if (G.floats.length >= 40) G.floats.shift();
+  G.floats.push({ x, y, z, text, color, t: 0, dur: 0.85, scale });
+}
+
+export function hitMonster(
+  m: Monster,
+  dmg: number,
+  kind: string,
+  dx: number,
+  dz: number,
+  tower: TowerEntity | null,
+  opts?: HitDamageOptions
+): boolean {
   if (m.dead || m.hp <= 0) return false;
+  const cbt = DATA.combat;
+  const dmgType: DamageType =
+    opts?.dmgType ??
+    (kind === 'zap' || kind === 'beam' || kind === 'burn' || kind === 'meteor'
+      ? 'magic'
+      : kind === 'poison' || kind === 'true'
+        ? 'true'
+        : 'physical');
   if (m.eth) {
-    if (kind === 'arrow' || kind === 'sword') {
-      if (rnd() < 0.5) fxTimed(0, m.x + rr(-0.2, 0.2), m.y + m.hitH + rr(-0.2, 0.3), m.z + rr(-0.2, 0.2), 0.5, 0.5, 0.5, 0.9, 1.8, 0.7, 0.18);
+    if (dmgType === 'physical') {
+      if (!opts?.silent && rnd() < 0.5) fxTimed(0, m.x + rr(-0.2, 0.2), m.y + m.hitH + rr(-0.2, 0.3), m.z + rr(-0.2, 0.2), 0.5, 0.5, 0.5, 0.9, 1.8, 0.7, 0.18);
       return false;
     }
-    dmg *= 0.5;
+    dmg *= cbt.ethMagicMul;
   }
-  if (kind === 'arrow' && m.def.armor) {
-    dmg *= m.def.armor;
-    if (rnd() < 0.6) fxSparks(m.x, m.y + m.hitH, m.z, 3, 3, 2.4, 2.2, 1.6, { size: 0.05 });
+  if (opts?.shred && opts.shred > 0) {
+    m.shredF = Math.max(m.shredF, opts.shred);
+    m.shredT = Math.max(m.shredT, cbt.shredDur);
   }
-  m.hp -= dmg;
-  m.flash = 1;
-  m.flinch = m.def.boss ? Math.max(m.flinch, 0.25) : 1;
-  m.hitAt = G.t;
-  const kb = (kind === 'blast' ? 2.6 : kind === 'sword' ? 1.3 : kind === 'arrow' ? 0.7 : 0.2) / Math.sqrt(m.mass);
+  const finalDmg = computeDamage(dmg, dmgType, m.def.physArmor, m.def.magicRes, {
+    pierce: opts?.pierce,
+    shredF: m.shredT > 0 ? m.shredF : 0,
+  });
+  if (!opts?.silent && finalDmg < dmg * 0.65 && rnd() < 0.65) {
+    if (dmgType === 'physical') fxSparks(m.x, m.y + m.hitH, m.z, 3, 3, 2.4, 2.2, 1.6, { size: 0.05 });
+    else fxTimed(0, m.x, m.y + m.hitH, m.z, 0.7, 0.7, 0.45, 0.95, 2.1, 0.65, 0.22);
+  }
+  const wasFull = m.hp >= m.maxHp * 0.999;
+  m.hp -= finalDmg;
+  if (!opts?.silent) {
+    m.flash = 1;
+    m.flinch = m.def.boss ? Math.max(m.flinch, 0.25) : 1;
+    m.hitAt = G.t;
+  }
+  const kbRaw =
+    kind === 'blast' ? cbt.knockback.blast : kind === 'sword' ? cbt.knockback.sword : kind === 'arrow' ? cbt.knockback.arrow : cbt.knockback.default;
+  const kb = kbRaw / Math.sqrt(m.mass);
   if (!m.fly && (dx || dz)) {
     const p = pathAt(G.B, m.s, _ap);
     m.ks += (dx * p.tx + dz * p.tz) * kb;
     m.kl += (-dx * p.tz + dz * p.tx) * kb;
   }
   if (tower) {
-    tower.dealt += dmg;
-    tower.recent += dmg;
+    tower.dealt += finalDmg;
+    tower.recent += finalDmg;
+  }
+  if (opts?.crit && finalDmg >= 1) {
+    pushFloat(m.x, m.y + m.hitH + 0.55, m.z, `-${Math.round(finalDmg)}!`, '#ffcf56', 1.15);
+  } else if (wasFull && m.hp <= 0 && !opts?.silent && m.maxHp >= 18) {
+    pushFloat(m.x, m.y + m.hitH + 0.55, m.z, `-${Math.round(finalDmg)}`, '#ffe290', 1.05);
   }
   if (m.hp <= 0) {
     killMonster(m, kind, dx, dz, tower);
@@ -218,6 +248,7 @@ export function hitMonster(m: Monster, dmg: number, kind: string, dx: number, dz
 
 export function dropCoins(x: number, y: number, z: number, bounty: number, n: number): void {
   G.gold += bounty;
+  if (bounty >= 3) pushFloat(x, y + 0.85, z, `+${Math.round(bounty)}`, '#ffd764', 0.95);
   const each = bounty / n;
   for (let i = 0; i < n; i++) {
     _tm.compose(_tv.set(x + rr(-0.15, 0.15), y + 0.3, z + rr(-0.15, 0.15)), _tq.set(rr(-1, 1), rr(-1, 1), rr(-1, 1), 1).normalize(), _ts.set(1, 1, 1));
@@ -283,11 +314,11 @@ export function killMonster(m: Monster, kind: string, dx: number, dz: number, to
     shatter(e => rigMonster(e as Monster), m, [ix, 1.6 * up, iz], { spread: 1.5, life: 0.7, up });
     sfx('squelch', m.x, m.z, 0.7, 0.5);
     fxDust(m.x, m.y + 0.1, m.z, 3 + Math.round(sc * 2), 0.5 * sc + 0.3, { a: 0.35 });
-    FX.decals.add(B.heightAt, m.x, m.z, 0.5 * sc + 0.3, 0.03, 0.012, 0.012, 0.6, 16);
+    FX.decals?.add(B.heightAt, m.x, m.z, 0.5 * sc + 0.3, 0.03, 0.012, 0.012, 0.6, 16);
   } else if (dth === 'bug') {
     shatter(e => rigMonster(e as Monster), m, [ix, 1.8 * up, iz], { spread: 1.6, life: 0.55 });
     sfx('squelch', m.x, m.z, 0.5, 0.9);
-    FX.decals.add(B.heightAt, m.x, m.z, 0.35 * sc + 0.15, 0.02, 0.03, 0.012, 0.6, 14);
+    FX.decals?.add(B.heightAt, m.x, m.z, 0.35 * sc + 0.15, 0.02, 0.03, 0.012, 0.6, 14);
     for (let i = 0; i < 3; i++) fxSmoke(m.x, m.y + 0.15, m.z, rr(-1, 1), rr(0.4, 1), rr(-1, 1), rr(0.3, 0.6), 0.25 * sc, 0.4, 0.14, 0.22, 0.1, 0.45, { drag: 3 });
   } else if (dth === 'rock') {
     shatter(e => rigMonster(e as Monster), m, [ix + m.vx * 0.4, 1.4 * up, iz + m.vz * 0.4], { spread: 1.8, life: 0.9 });
@@ -314,7 +345,7 @@ export function killMonster(m: Monster, kind: string, dx: number, dz: number, to
       _tm.compose(_tv.set(m.x + rr(-0.2, 0.2) * sc, m.y + rr(0.1, 0.5) * sc, m.z + rr(-0.2, 0.2) * sc), _tq.identity(), _ts.setScalar(rr(0.8, 1.8) * sc));
       addDebris(KIT.goo, _tm, null, rr(-3, 3) + ix, rr(2, 5.5), rr(-3, 3) + iz, 0, 2, { goo: 1 });
     }
-    FX.decals.add(B.heightAt, m.x, m.z, 0.95 * sc + 0.2, 0.012, 0.034, 0.014, 0.75, 22);
+    FX.decals?.add(B.heightAt, m.x, m.z, 0.95 * sc + 0.2, 0.012, 0.034, 0.014, 0.75, 22);
     fxTimed(4, m.x, m.y + 0.08, m.z, 2.6 * sc, 2.6 * sc, 0.25, 0.8, 0.2, 0.6, 0.3, { ground: true });
     for (let i = 0; i < 5; i++) fxSmoke(m.x, m.y + 0.3, m.z, rr(-1, 1), rr(0.5, 1.5), rr(-1, 1), rr(0.4, 0.8), 0.35 * sc, 0.5, 0.12, 0.3, 0.12, 0.5, { drag: 3 });
     sfx('squelch', m.x, m.z, 0.8, big ? 0.8 : 0.2);
@@ -327,7 +358,9 @@ export function killMonster(m: Monster, kind: string, dx: number, dz: number, to
     }
   }
   if (m.torch && m.flame) fxEmbers(m.flame.x, m.flame.y, m.flame.z, 8, 0.15);
-  dropCoins(m.x, m.y + m.hitH * 0.6, m.z, Math.round(def.bounty * G.bountyMul), clamp(Math.round(def.bounty / 3), 1, 6));
+  const bounty = Math.round(def.bounty * G.bountyMul);
+  dropCoins(m.x, m.y + m.hitH * 0.6, m.z, bounty, clamp(Math.round(def.bounty / 3), 1, 6));
+  grantHeroXp(Math.max(DATA.hero.xp.minKillXp, def.bounty * DATA.hero.xp.bountyXpMul));
   removeMonster(m);
   if (def.explode) blastAround(m, def.explode);
 }
@@ -340,9 +373,10 @@ export function finishBoss(m: Monster): void {
   fxDust(m.x, m.y + 0.2, m.z, 26, 2.4, { speed: 4.5, life: 1.6 });
   fxExplosion(m.x, m.y + 1, m.z, 0.9);
   FX.shake = 1.2;
-  FX.decals.add(G.B.heightAt, m.x, m.z, 2.6, 0.02, 0.017, 0.015, 0.8, 60);
+  FX.decals?.add(G.B.heightAt, m.x, m.z, 2.6, 0.02, 0.017, 0.015, 0.8, 60);
   sfx('bossDie', m.x, m.z, 1.2, 1);
   dropCoins(m.x, m.y + 1.4, m.z, Math.round(m.def.bounty * G.bountyMul), 26);
+  grantHeroXp(DATA.hero.xp.onBossKill);
   G.bossDown = true;
   removeMonster(m);
 }
@@ -465,48 +499,82 @@ export function drawMonster(m: Monster, t: number): void {
     const a = rnd() * TAU;
     fxBolt([m.x, m.y + m.hitH, m.z], [m.x + Math.cos(a) * m.rad * 1.4, m.y + m.hitH + rr(-0.3, 0.4), m.z + Math.sin(a) * m.rad * 1.4], 0.08, [0.4, 0.65, 1.3], 0.028);
   }
-  if (m.vis || m.fly) G.hbars.push({ x: m.x, y: m.y + m.def.top * sc / m.def.scale + 0.22, z: m.z, f: sat(m.hp / m.maxHp), boss: !!m.def.boss, man: false, monsterType: m.def.boss ? m.type : null });
+  if (m.vis || m.fly) {
+    const physArmor = m.shredT > 0 ? Math.max(0, m.def.physArmor * (1 - m.shredF)) : m.def.physArmor;
+    G.hbars.push({
+      x: m.x,
+      y: m.y + m.def.top * sc / m.def.scale + 0.22,
+      z: m.z,
+      f: sat(m.hp / m.maxHp),
+      boss: !!m.def.boss,
+      man: false,
+      monsterType: m.def.boss ? m.type : null,
+      physArmor,
+      magicRes: m.def.magicRes,
+    });
+  }
 }
 
-export function spawnFootman(tower: TowerEntity): Footman {
-  const d = tower.def;
-  const lvl = tower.lvl;
-  const door = tower.w(tower.mounts.door!, {});
-  const used = tower.men.map(f => f.slot);
-  let slot = 0;
-  while (used.includes(slot)) slot++;
+export interface SpawnFootmanOptions {
+  s?: number;
+  lat?: number;
+  slot?: number;
+  hp?: number;
+  dmg?: number;
+  tempLife?: number;
+  isReinforce?: boolean;
+}
+
+export function spawnFootman(tower: TowerEntity | null, opts?: SpawnFootmanOptions): Footman {
+  const B = G.B;
+  const lvl = tower ? tower.lvl : 0;
+  const up = getUpgradeBonuses(G.upgrades);
+  const lvlCap = Math.min(2, lvl);
+  const br = tower?.branch ? DATA.towers.branches[tower.branch] : null;
+  const baseHp = br?.hp ?? tower?.def.hp?.[lvlCap] ?? opts?.hp ?? DATA.combat.footman.defaultHp;
+  const baseDmg = br ? br.dmg : (tower?.def.dmg[lvlCap] ?? opts?.dmg ?? DATA.combat.footman.defaultDmg);
+  const hpVal = opts?.hp ?? Math.round(baseHp * (tower ? up.barracksHpMul : 1));
+  const dmgVal = opts?.dmg ?? baseDmg;
+  const door = tower ? tower.w(tower.mounts.door!, {}) : pathAt(B, opts?.s ?? B.L * 0.5, _fp);
+  let slot = opts?.slot ?? 0;
+  if (tower) {
+    const used = tower.men.map(f => f.slot);
+    slot = 0;
+    while (used.includes(slot)) slot++;
+  }
   const f: Footman = {
     isMan: true,
     tower,
     slot,
+    rallyS: tower ? tower.rallyS : opts?.s ?? B.L * 0.5,
     x: door.x,
     y: door.y,
     z: door.z,
-    yaw: tower.yaw,
+    yaw: tower ? tower.yaw : Math.atan2(-((door as { tx?: number }).tx || 0), -((door as { tz?: number }).tz || 1)),
     ph: 0,
     mv: 0,
     atk: -1,
     flinch: 0,
     flash: 0,
-    hp: d.hp![lvl],
-    maxHp: d.hp![lvl],
-    dmg: d.dmg[lvl],
+    hp: hpVal,
+    maxHp: hpVal,
+    dmg: dmgVal,
     rad: 0.26,
     mass: 7,
-    s: tower.pad.s,
-    lat: 0,
-    onRoad: false,
-    state: 'march',
+    s: tower ? tower.pad.s : opts?.s ?? B.L * 0.5,
+    lat: opts?.lat ?? 0,
+    onRoad: !tower,
+    state: tower ? 'march' : 'ready',
     target: null,
     cd: rr(0.2, 0.6),
-    torch: slot === 0,
+    torch: !!tower && slot === 0,
     gone: false,
     dead: false,
     vf: 0,
-    scale: 0.9 + lvl * 0.05,
+    scale: tower ? 0.9 + lvl * 0.05 : 0.95,
     struck: false,
     alive: true,
-    lI: slot === 0 ? 32 : 0,
+    lI: tower && slot === 0 ? 32 : 0,
     lx: 0,
     ly: 0,
     lz: 0,
@@ -518,9 +586,12 @@ export function spawnFootman(tower: TowerEntity): Footman {
     shield: null,
     age: 0,
     foes: 0,
+    hitAt: -9,
+    tempLife: opts?.tempLife,
+    isReinforce: opts?.isReinforce,
   };
   if (f.torch) f.flame = addFlame({ x: door.x, y: -50, z: door.z, size: 0.34, embers: 0.45, glow: 0.8 });
-  tower.men.push(f);
+  if (tower) tower.men.push(f);
   G.men.push(f);
   return f;
 }
@@ -543,9 +614,11 @@ export function killFootman(f: Footman, dx: number, dz: number): void {
 
 export function slotPos(f: Footman, out: { x: number; y: number; z: number; tx: number; tz: number }) {
   const B = G.B;
-  const n = f.tower.def.n![f.tower.lvl];
+  const tw = f.tower;
+  const n = tw ? tw.def.n![tw.lvl] : 2;
   const lat = (n === 2 ? [-0.48, 0.48] : [-0.66, 0, 0.66])[f.slot % n] || 0;
-  const p = pathAt(B, f.tower.pad.s, out);
+  const rs = tw ? tw.rallyS : (f.rallyS ?? f.s);
+  const p = pathAt(B, rs, out);
   p.x += -p.tz * lat;
   p.z += p.tx * lat;
   return p;
@@ -554,24 +627,33 @@ export function slotPos(f: Footman, out: { x: number; y: number; z: number; tx: 
 export function footmanThink(f: Footman, dt: number): void {
   const B = G.B;
   const tw = f.tower;
+  const fm = DATA.combat.footman;
   f.age += dt;
-  if (f.lvlUp) {
+  if (f.tempLife !== undefined) {
+    f.tempLife -= dt;
+    if (f.tempLife <= 0) f.leave = true;
+  }
+  if (f.lvlUp && tw) {
     f.lvlUp = false;
     const d = tw.def;
+    const up = getUpgradeBonuses(G.upgrades);
     const r = f.hp / f.maxHp;
-    f.maxHp = d.hp![tw.lvl];
+    const br = tw.branch ? DATA.towers.branches[tw.branch] : null;
+    const baseHp = br?.hp ?? d.hp![Math.min(2, tw.lvl)];
+    const baseDmg = br ? br.dmg : d.dmg[Math.min(2, tw.lvl)];
+    f.maxHp = Math.round(baseHp * up.barracksHpMul);
     f.hp = f.maxHp * Math.max(r, 0.6);
-    f.dmg = d.dmg[tw.lvl];
-    f.scale = 0.9 + tw.lvl * 0.05;
+    f.dmg = baseDmg;
+    f.scale = 0.9 + Math.min(3, tw.lvl) * 0.05;
   }
-  if (!tw.alive) f.leave = true;
+  if (tw && !tw.alive) f.leave = true;
   let gx: number;
   let gz: number;
   let face: number | null = null;
-  const speed = 2.1;
+  const speed = fm.speed;
   let fighting = false;
   const rally = slotPos(f, _fp);
-  const rs = tw.pad.s;
+  const rs = tw ? tw.rallyS : (f.rallyS ?? f.s);
   if (f.leave) {
     f.gone = true;
     f.alive = false;
@@ -583,7 +665,7 @@ export function footmanThink(f: Footman, dt: number): void {
     return;
   }
   let m = f.target;
-  if (m && (m.dead || m.hp <= 0 || Math.abs(m.s - rs) > 3.0 || m.dying)) {
+  if (m && (m.dead || m.hp <= 0 || Math.abs(m.s - rs) > fm.leashRange || m.dying)) {
     if (m.foe === f) m.foe = null;
     m.men = Math.max(0, m.men - 1);
     m = f.target = null;
@@ -593,7 +675,7 @@ export function footmanThink(f: Footman, dt: number): void {
     let bd = 1e9;
     for (const q of G.mons) {
       if (q.dead || q.fly || q.hp <= 0 || !q.vis || q.dying || q.def.ghost) continue;
-      if (Math.abs(q.s - rs) > 2.5) continue;
+      if (Math.abs(q.s - rs) > fm.engageRange) continue;
       const d = dist2(f.x, f.z, q.x, q.z) + q.men * 6;
       if (d < bd) {
         bd = d;
@@ -660,6 +742,11 @@ export function footmanThink(f: Footman, dt: number): void {
   }
   f.flash = Math.max(0, f.flash - dt * 7);
   f.flinch = Math.max(0, f.flinch - dt * 4.5);
+  const palTraits = DATA.towers.branches.paladin.traits;
+  const healMul = tw?.branch === 'paladin' ? (palTraits.healRate ?? fm.paladinHealRate) : fm.baseHealRate;
+  if (!fighting && !m && !f.dead && f.hp < f.maxHp && G.t - (f.hitAt ?? -9) > fm.healDelay) {
+    f.hp = Math.min(f.maxHp, f.hp + f.maxHp * healMul * dt);
+  }
   const q = pathNear(B, f.x, f.z, f.s, 20);
   f.s = q.s;
   f.lat = q.lat;
@@ -667,7 +754,9 @@ export function footmanThink(f: Footman, dt: number): void {
   f.y = f.onRoad ? B.py[q.i] + 0.03 : B.heightAt(f.x, f.z);
 }
 
-export function strike(a: Footman | Monster, b: Monster | Footman, dmg: number, byMan: boolean): void {
+const _barbHits = new WeakMap<Footman, number>();
+
+export function strike(a: Footman | Monster, b: Monster | Footman | HeroState, dmg: number, byMan: boolean): void {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const l = Math.hypot(dx, dz) || 1;
@@ -690,10 +779,30 @@ export function strike(a: Footman | Monster, b: Monster | Footman, dmg: number, 
     const metal = !!target.def.armor || (target.def.death === 'bones' && rnd() < 0.4);
     fxSparks(target.x - dx / l * target.rad, my, target.z - dz / l * target.rad, metal ? 7 : 3, 3.6, 3, 2.3, 1.2, { size: 0.055, grav: 7 });
     sfx(metal ? 'clash' : 'slash', mx, mz, 0.7, rnd());
-    hitMonster(target, dmg, 'sword', dx / l, dz / l, man.tower);
-    man.tower.recent += dmg * 0.5;
+    hitMonster(target, dmg, 'sword', dx / l, dz / l, man.tower, { dmgType: 'physical' });
+    if (man.tower?.branch === 'barbarian') {
+      const bt = DATA.towers.branches.barbarian.traits;
+      const every = bt.cleaveEvery ?? DATA.combat.footman.barbCleaveEvery;
+      const mul = bt.cleaveMul ?? DATA.combat.footman.barbCleaveMul;
+      const rSq = bt.cleaveRadiusSq ?? DATA.combat.footman.barbCleaveRadiusSq;
+      const cnt = (_barbHits.get(man) || 0) + 1;
+      _barbHits.set(man, cnt);
+      if (cnt % every === 0) {
+        fxTimed(4, man.x, man.y + 0.1, man.z, 3.8, 3.8, 2.3, 0.7, 0.35, 0.85, 0.32, { ground: true });
+        for (const o of G.mons) {
+          if (o !== target && !o.dead && !o.fly && o.dying <= 0 && dist2(o.x, o.z, man.x, man.z) < rSq) {
+            hitMonster(o, dmg * mul, 'sword', (o.x - man.x) * 0.5, (o.z - man.z) * 0.5, man.tower, { dmgType: 'physical' });
+          }
+        }
+      }
+    }
+    if (man.tower) man.tower.recent += dmg * 0.5;
+  } else if ('isHero' in b && b.isHero) {
+    damageHero(b, dmg, dx / l, dz / l);
   } else {
     const target = b as Footman;
+    const up = getUpgradeBonuses(G.upgrades);
+    const fm = DATA.combat.footman;
     if (big) {
       fxDust(target.x, target.y + 0.1, target.z, 10, 1.4, { speed: 3 });
       FX.shake = Math.min(1.2, FX.shake + 0.5);
@@ -701,10 +810,13 @@ export function strike(a: Footman | Monster, b: Monster | Footman, dmg: number, 
       fxTimed(4, target.x, target.y + 0.08, target.z, 4.5, 4.5, 1.2, 0.9, 0.6, 0.5, 0.35, { ground: true });
     }
     const hitList = big ? G.men.filter(f => !f.dead && Math.hypot(f.x - target.x, f.z - target.z) < 1.5) : [target];
+    const palArmor = DATA.towers.branches.paladin.traits.armor ?? fm.paladinArmor;
     for (const f of hitList) {
-      f.hp -= dmg;
+      const arm = clamp((f.tower?.branch === 'paladin' ? palArmor : 0) + up.barracksArmor, 0, fm.maxArmor);
+      f.hp -= dmg * (1 - arm);
       f.flash = 1;
       f.flinch = 1;
+      f.hitAt = G.t;
       if (!f.torch && rnd() < 0.65) {
         fxSparks(f.x - dx / l * 0.2, my, f.z - dz / l * 0.2, 5, 3.2, 3, 2.3, 1.3, { size: 0.055, grav: 7 });
         if (f === target) sfx('clash', mx, mz, 0.6, rnd());
@@ -731,11 +843,15 @@ export function drawFootman(f: Footman): void {
   if (f.hp < f.maxHp) G.hbars.push({ x: f.x, y: f.y + 1.55 * f.scale, z: f.z, f: sat(f.hp / f.maxHp), boss: false, man: true });
 }
 
-type RoadUnit = Monster | Footman;
+type RoadUnit = Monster | Footman | HeroState;
 const _units: RoadUnit[] = [];
 
 function isFootman(u: RoadUnit): u is Footman {
   return 'isMan' in u && u.isMan === true;
+}
+
+function isHero(u: RoadUnit): u is HeroState {
+  return 'isHero' in u && u.isHero === true;
 }
 
 export function updateUnits(dt: number): void {
@@ -764,6 +880,7 @@ export function updateUnits(dt: number): void {
     }
   }
   for (const f of men) if (!f.dead && f.onRoad) _units.push(f);
+  if (G.hero && !G.hero.dead && G.hero.onRoad) _units.push(G.hero);
   const U = _units;
   const nu = U.length;
   for (const m of mons) {
@@ -773,6 +890,16 @@ export function updateUnits(dt: number): void {
     if (m.slowT > 0) {
       m.slowT -= dt;
       if (m.slowT <= 0) m.slowF = 0;
+    }
+    if (m.shredT > 0) {
+      m.shredT -= dt;
+      if (m.shredT <= 0) m.shredF = 0;
+    }
+    if (m.rootT > 0) m.rootT = Math.max(0, m.rootT - dt);
+    if (m.poisonT > 0) {
+      m.poisonT -= dt;
+      hitMonster(m, m.poisonDps * dt, 'poison', 0, 0, null, { dmgType: 'true', silent: true });
+      if (m.dead) continue;
     }
     if (m.fly) {
       updateBat(m, dt);
@@ -790,7 +917,7 @@ export function updateUnits(dt: number): void {
       if (m.dying <= 0) finishBoss(m);
       continue;
     }
-    if (m.foe && (m.foe.dead || m.foe.gone)) m.foe = null;
+    if (m.foe && (m.foe.dead || (!('isHero' in m.foe) && m.foe.gone))) m.foe = null;
     if (def.explode && m.foe) {
       m.hp = 0;
       killMonster(m, 'blast', 0, 0, null);
@@ -809,7 +936,7 @@ export function updateUnits(dt: number): void {
     if (m.cast > 0) m.cast = Math.max(0, m.cast - dt * 1.1);
     if (def.summon && m.vis) {
       m.sumT -= dt;
-      if (m.sumT <= 0 && m.sumN < def.summon.max && mons.length < 78) {
+      if (m.sumT <= 0 && m.sumN < def.summon.max && mons.length < DATA.waves.scaling.maxSummonMonsters) {
         const sm = def.summon;
         m.sumT = sm.every;
         m.sumN++;
@@ -857,12 +984,12 @@ export function updateUnits(dt: number): void {
       if (!m.foe) m.hop = (m.hop + dt * def.hop[0] * (1 - m.slowF * 0.6)) % 1;
       hopMul = (m.hop > 0.22 && m.hop < 0.62) ? def.hop[1] : 0.1;
     }
-    let v = want * hopMul;
+    let v = m.rootT > 0 ? 0 : want * hopMul;
     let obstacle: RoadUnit | null = null;
     let og = 9;
     if (def.boss) {
       if (!m.foe) for (const f of men) if (!f.dead && f.onRoad && f.s > m.s - 0.3 && f.s - m.s < 1.9 && Math.abs(f.lat - m.lat) < 1.4) { m.foe = f; break; }
-      if (m.foe) v *= 0.55;
+      if (m.foe) v *= DATA.combat.bossBlockedSpeedMul;
     } else if (m.foe) v = 0;
     else if (!def.ghost) {
       for (let j = 0; j < nu; j++) {
@@ -880,7 +1007,7 @@ export function updateUnits(dt: number): void {
         }
       }
     }
-    if (!m.foe && obstacle && isFootman(obstacle) && og < 0.3 && obstacle.foes < 2) m.foe = obstacle;
+    if (!m.foe && obstacle && (isFootman(obstacle) || isHero(obstacle)) && og < 0.3 && obstacle.foes < DATA.combat.maxBlockersPerFoe) m.foe = obstacle as Footman;
     if (obstacle && v < want * 0.55 && !m.foe) {
       if (m.laneT === undefined || m.laneT <= 0) {
         m.laneT = 0.35;
@@ -946,7 +1073,7 @@ export function updateUnits(dt: number): void {
         fxDust(fxp, m.y + 0.05, fzp, 7, 1.0, { speed: 2.2 });
         FX.shake = Math.min(1.1, FX.shake + 0.4);
         sfx('bossStep', m.x, m.z, 1, 0.6);
-        FX.decals.add(B.heightAt, fxp, fzp, 0.55, 0.02, 0.017, 0.015, 0.5, 9);
+        FX.decals?.add(B.heightAt, fxp, fzp, 0.55, 0.02, 0.017, 0.015, 0.5, 9);
       }
     }
     if (m.s >= L - 0.35) {
@@ -954,7 +1081,7 @@ export function updateUnits(dt: number): void {
       continue;
     }
   }
-  for (const u of U) if (isFootman(u)) u.foes = 0;
+  for (const u of U) if (isFootman(u) || isHero(u)) u.foes = 0;
   for (const m of mons) if (!m.dead && m.foe) m.foe.foes++;
   for (const m of mons) {
     if (m.dead || m.fly) continue;
@@ -980,8 +1107,8 @@ export function updateUnits(dt: number): void {
       if (d2 >= rs * rs || d2 < 1e-6) continue;
       const d = Math.sqrt(d2);
       const ov = (rs - d) * 0.6;
-      const ma = isFootman(a) ? (a.target ? 9 : 4) : a.mass;
-      const mb = isFootman(b) ? (b.target ? 9 : 4) : b.mass;
+      const ma = isFootman(a) ? (a.target ? 9 : 4) : isHero(a) ? 14 : a.mass;
+      const mb = isFootman(b) ? (b.target ? 9 : 4) : isHero(b) ? 14 : b.mass;
       const wa = mb / (ma + mb);
       const wb = ma / (ma + mb);
       a.x -= dx / d * ov * wa;

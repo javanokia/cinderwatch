@@ -24,9 +24,10 @@ import {
   SH,
   Soup,
   litMaterial,
-  makeDetailTextures,
   setSoupRng,
 } from '@/render/gfx';
+import { R } from '@/render/post';
+import { bakeHDTextures } from '@/render/textures';
 import { applyBiomePalette, biomeFor } from './biome';
 import { BH, CELL, CHUNK, NCH, PATH_STEP, ROAD_HALF, genLayout } from './layout';
 import { buildBridge, buildCave, buildKeep, buildPads, scatterProps } from './props';
@@ -40,9 +41,9 @@ const _tn = new THREE.Vector3();
 export const MAT: Record<string, THREE.Material> = {};
 
 export function initMaterials(): void {
-  const tex = makeDetailTextures();
+  const tex = bakeHDTextures(R.renderer);
   SH.uTexA.value = tex.albedo;
-  SH.uTexH.value = tex.height;
+  SH.uTexN.value = tex.normalAO;
   MAT.world = litMaterial('world');
   MAT.inst = litMaterial('inst');
   MAT.water = litMaterial('water', { color: new THREE.Color(0.012, 0.02, 0.03), roughness: 0.1 });
