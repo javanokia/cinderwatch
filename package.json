@@ -1,0 +1,38 @@
+{
+  "name": "cinderwatch",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A self-playing 3D isometric tower defense in a single HTML file.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:singlefile": "tsc --noEmit && vite build --config vite.singlefile.config.ts",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests tools",
+    "lint:fix": "eslint --fix src tests tools",
+    "format": "prettier --write \"src/**/*.{ts,css,html}\" \"tests/**/*.ts\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "toy:doctor": "python3 /Volumes/M1/ThreeJSTest/.agent/skills/toy/scripts/toy_doctor.py dist --poster media/toy-poster.jpg --slug cinderwatch --json"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/three": "0.170.0",
+    "eslint": "^9.39.1",
+    "eslint-config-prettier": "^10.1.0",
+    "jsdom": "^27.0.0",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.46.3",
+    "vite": "^6.3.5",
+    "vite-plugin-glsl": "^1.5.1",
+    "vite-plugin-singlefile": "^2.0.3",
+    "vitest": "^3.2.4"
+  }
+}

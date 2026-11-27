@@ -1,5 +1,7 @@
 # Cinderwatch
 
+English | [简体中文](README.zh-CN.md)
+
 A self-playing 3D isometric tower defense in a single HTML file.
 
 A handful of firelit towers hold the great beacon of a ruined keep against endless columns of monsters, across five lands from a dark mountain pass to a snowfield, a bog, a lava scar and a desert at dusk. An AI commander plays from the moment the page loads, and you can take over at any time.
@@ -79,35 +81,46 @@ The browser's own double-tap and pinch zoom are turned off on the page, so the v
 
 Touch was tested with Chrome's phone emulation, not on real phones. Gamepad input has not been tested on real hardware.
 
-## Run it
-
-Open `index.html`. It works from `file://` with no server, no build step and no network.
-
-## Build it
+## Run & Develop
 
 ```bash
-python3 tools/build.py
+npm install
+npm run dev
 ```
 
-This joins `src/*.js` into `index.html` and inlines three.js from `vendor/`.
+For an offline single-file HTML build that runs directly via `file://`:
+
+```bash
+npm run build:singlefile
+# Opens dist-singlefile/index.html with zero server or network needed
+```
+
+## Build & Check
+
+```bash
+npm run build             # Standard Vite production bundle (dist/, Three.js split chunk)
+npm run build:singlefile  # Single-file offline HTML bundle (dist-singlefile/index.html)
+npm run typecheck         # TypeScript strict type-checking (tsc --noEmit)
+npm run lint              # ESLint 9 checks
+npm run test              # Vitest unit tests
+```
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `index.html` | The built game |
-| `src/00-util.js` | Math, random numbers, noise |
-| `src/10-gfx.js` | Procedural textures, the lit material, the geometry builder |
-| `src/20-post.js` | Renderer and post-processing |
-| `src/29-biome.js` | The five lands: palettes, light, weather and water settings |
-| `src/30-layout.js`, `31-terrain.js`, `32-props.js`, `33-flora.js` | Road, stream and pad layout, terrain, scenery, plants and props of each land |
-| `src/40-fx.js`, `41-weather.js` | Lights, particles, lightning, decals, snow, ash, dust and fireflies |
-| `src/50-rig.js`, `51-bestiary.js` | Characters built from instanced parts, debris, the models of the later monsters |
-| `src/60-towers.js`, `61-monsters.js`, `62-game.js` | Towers, monsters and the crowd, waves and the AI commander |
-| `src/70-pixelfont.js`, `72-ui.js` | Pixel font, HUD, menus, input |
-| `src/80-audio.js` | Synthesized sound |
-| `src/90-main.js` | Camera and main loop |
-| `tools/` | Build script and test tools |
+| `index.html` | App HTML entry |
+| `src/core/` | Shared state, types, camera rig, PRNG/noise/math utilities |
+| `src/render/` | Procedural textures, Soup mesh builder, lit material, post-processing, FX, weather |
+| `src/shaders/` | Standalone GLSL vertex/fragment shaders and shared chunks (`vite-plugin-glsl`) |
+| `src/world/` | Five biomes, procedural board layout, terrain chunks, props and flora |
+| `src/entities/` | Instanced skeletal rigs, debris physics, creature bestiary |
+| `src/gameplay/` | Towers, monsters and crowd simulation, wave scheduler and AI commander |
+| `src/ui/` | Pixel bitmap font and 2D HUD / touch / mouse / gamepad controls |
+| `src/audio/` | Procedural Web Audio synthesizer and spatial SFX |
+| `src/main.ts` | Main simulation/render loop, boot and `window.__cw` debug hook |
+| `tests/` | Vitest unit tests |
+| `tools/` | Headless Chrome CDP screenshot & deterministic capture scripts |
 
 ## Development tools
 
